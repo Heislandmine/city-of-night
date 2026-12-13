@@ -1,0 +1,1 @@
+G:/Dropbox/Obsidian/Inbox/night of cit構想メモ.md
