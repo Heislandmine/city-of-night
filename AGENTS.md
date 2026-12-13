@@ -15,3 +15,17 @@
 - `index.md` 以外のファイルを追加・削除するときは、同じディレクトリの `index.md` でも該当するリンクと説明文を同時に追加・削除する。
 - サブディレクトリの `index.md` 自体を追加・削除するときは、親ディレクトリの `index.md` で該当するリンクと説明文を同時に追加・削除する。
 - リンクの追加先に `index.md` がない場合は、上記の共通書式に従って作成する。
+
+## Agent skills
+
+### Issue tracker
+
+課題と仕様案は GitHub Issues で管理する。詳細は `docs/agents/issue-tracker.md` を参照。
+
+### Triage labels
+
+課題の分類には標準の5ラベルを使う。詳細は `docs/agents/triage-labels.md` を参照。
+
+### Domain docs
+
+単一コンテキストで用語集と設計判断を管理する。詳細は `docs/agents/domain.md` を参照。
