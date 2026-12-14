@@ -6,11 +6,10 @@ from . import (
     ActionRecord,
     Character,
     Session,
-    kiss_condition,
     start_session,
 )
 from .formatting import by_part as _by_part
-from .formatting import detail_lines
+from .formatting import detail_lines, result_lines
 from .formatting import number as _number
 
 SAVE_PATH = Path("save.json")
@@ -42,30 +41,9 @@ def _show_session(session: Session) -> None:
         print("【操作】終了")
 
 
-def _show_change(label: str, old: float, new: float, prefix: str = "") -> None:
-    if new == old:
-        return
-    sign = "+" if new > old else ""
-    print(
-        f"{label}  {prefix}{_number(old)}  {sign}{_number(new - old)}  {prefix}{_number(new)}"
-    )
-
-
 def _show_result(before: Character, after: Character) -> None:
-    print("【終了結果】")
-    print("変更なし" if before == after else "項目  開始時  増減  確定後")
-    _show_change("好感度", before.affection, after.affection)
-    for part, value in before.experience.items():
-        _show_change(f"{part}経験", value, after.experience[part])
-    _show_change(
-        "Mアビリティ", before.ability_levels["M"], after.ability_levels["M"], "Lv."
-    )
-    old_condition = kiss_condition(before.affection)
-    new_condition = kiss_condition(after.affection)
-    if old_condition is not None and new_condition is not None:
-        _show_change(
-            "キスの必要ムード", old_condition.difficulty, new_condition.difficulty
-        )
+    for line in result_lines(before, after):
+        print(line)
     print("【操作】再開始  ゲーム終了")
 
 

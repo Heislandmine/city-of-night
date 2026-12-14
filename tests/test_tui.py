@@ -173,6 +173,7 @@ def test_操作画面の初期表示(tmp_path, size):
                 "2 キス",
                 "S 詳細",
                 "D デバッグ オフ",
+                "Esc メニュー",
             ]
             for widget in app.screen.query("Static, Button"):
                 if widget.display:
@@ -383,5 +384,130 @@ def test_デバッグで自動実行後のムードと判定時の実行力を�
             lines = list(app.screen.query_one(Log).lines)
             assert lines.index("ムード 30") < lines.index("2ターン目  キス 失敗")
             assert "コマンド実行力 20  実行難度 50" in lines
+
+    asyncio.run(check())
+
+
+def test_メニューで詳細を開いて行動せず戻る(tmp_path):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "escape")
+            assert [str(b.label) for b in app.screen.query(Button)] == [
+                "戻る",
+                "詳細",
+                "セッション終了",
+                "タイトル",
+                "ゲーム終了",
+            ]
+            assert app.screen.query_one("#finish", Button).disabled
+            await pilot.click("#details")
+            assert "【アカリの詳細】" in labels(app)
+            await pilot.press("escape", "escape")
+            assert any("1ターン目" in line for line in labels(app))
+            await pilot.press("1")
+            await pilot.click("#menu")
+            assert not app.screen.query_one("#finish", Button).disabled
+            await pilot.click("#back")
+            assert any("2ターン目" in line for line in labels(app))
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("destination", ["title", "quit", "q"])
+def test_行動後の破棄は取消が初期選択(tmp_path, destination):
+    save = tmp_path / "save.json"
+    original = prepare_save(save)
+
+    async def check():
+        app = CityOfNight(save)
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "2")
+            if destination == "q":
+                await pilot.press("q")
+            else:
+                await pilot.press("escape")
+                await pilot.click("#" + destination)
+            assert any("破棄" in line for line in labels(app))
+            await pilot.press("enter")
+            if destination != "q":
+                await pilot.press("escape")
+            assert any("2ターン目" in line for line in labels(app))
+            await pilot.press("1", "escape")
+            await pilot.click("#" + ("title" if destination == "title" else "quit"))
+            await pilot.click("#confirm")
+            if destination == "title":
+                assert "City of Night" in labels(app)
+            else:
+                assert not app.is_running
+            assert save.read_bytes() == original
+
+    asyncio.run(check())
+
+
+def test_保存した成長を表示して次のセッションを開始(tmp_path):
+    save = tmp_path / "save.json"
+
+    async def check():
+        app = CityOfNight(save)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.press(
+                "enter", "1", *(["2"] * 11), "escape", "tab", "tab", "enter"
+            )
+            result = labels(app)
+            assert "【終了結果】" in result
+            assert "好感度  30  +70  100" in result
+            assert any(line.startswith("M経験  0  +") for line in result)
+            assert "Mアビリティ  Lv.0  +2  Lv.2" in result
+            assert "キスの必要ムード  50  -30  20" in result
+            assert start_session(save).character.ability_levels["M"] == 2
+            await pilot.click("#next")
+            assert "アカリ  好感度 100" in labels(app)
+            assert any("1ターン目  ムード 20" in line for line in labels(app))
+            await pilot.press("s")
+            assert "好感度増減量 0" in labels(app)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("destination", ["title", "quit"])
+def test_変更なしのリザルトから戻るか終了する(tmp_path, destination):
+    save = tmp_path / "save.json"
+
+    async def check():
+        app = CityOfNight(save)
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "2", "escape")
+            await pilot.click("#finish")
+            assert "変更なし" in labels(app)
+            await pilot.click("#" + destination)
+            if destination == "title":
+                assert "City of Night" in labels(app)
+                await pilot.press("enter")
+                assert "アカリ  好感度 30" in labels(app)
+            else:
+                assert not app.is_running
+
+    asyncio.run(check())
+
+
+def test_保存失敗後に同じセッションで再試行(tmp_path):
+    save = tmp_path / "missing" / "save.json"
+
+    async def check():
+        app = CityOfNight(save)
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "1", "escape")
+            await pilot.click("#finish")
+            assert any("保存に失敗" in line for line in labels(app))
+            assert "【終了結果】" not in labels(app)
+            assert not save.exists()
+            await pilot.press("escape")
+            assert any("2ターン目" in line for line in labels(app))
+            save.parent.mkdir()
+            await pilot.press("escape")
+            await pilot.click("#finish")
+            assert "好感度  30  +5  35" in labels(app)
+            assert start_session(save).character.affection == 35
 
     asyncio.run(check())

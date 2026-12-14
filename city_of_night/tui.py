@@ -7,8 +7,8 @@ from textual.containers import Horizontal
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Label, Log
 
-from . import Session, start_session
-from .formatting import by_part, detail_lines, number, signed
+from . import Character, Session, start_session
+from .formatting import by_part, detail_lines, number, result_lines, signed
 
 
 class ConfirmOverwrite(ModalScreen[bool]):
@@ -16,6 +16,22 @@ class ConfirmOverwrite(ModalScreen[bool]):
         yield Label("セッション終了時に保存データを上書きします。")
         yield Button("取消", id="cancel")
         yield Button("はじめから", id="confirm")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id == "confirm")
+
+
+class ConfirmDiscard(ModalScreen[bool]):
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "cancel", "取消")]
+
+    def compose(self) -> ComposeResult:
+        yield Label("未確定のセッション成果を破棄しますか？")
+        yield Button("取消", id="cancel")
+        yield Button("破棄する", id="confirm")
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
@@ -44,8 +60,60 @@ class SessionDetails(ModalScreen[None]):
         self.dismiss()
 
 
+class SessionResult(Screen):
+    def __init__(self, before: Character, after: Character):
+        super().__init__()
+        self.before = before
+        self.after = after
+
+    def compose(self) -> ComposeResult:
+        for line in result_lines(self.before, self.after):
+            yield Label(line)
+        yield Button("次のセッション", id="next")
+        yield Button("タイトル", id="title")
+        yield Button("ゲーム終了", id="quit")
+
+
+class SessionMenu(ModalScreen[Character]):
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "back", "戻る")]
+
+    def __init__(self, session: Session):
+        super().__init__()
+        self.session = session
+
+    def compose(self) -> ComposeResult:
+        yield Label("", id="save-error")
+        yield Button("戻る", id="back", action="screen.back")
+        yield Button("詳細", id="details", action="screen.details")
+        yield Button(
+            "セッション終了",
+            id="finish",
+            action="screen.finish",
+            disabled=not self.session.history,
+        )
+        yield Button("タイトル", id="title")
+        yield Button("ゲーム終了", id="quit")
+
+    def action_back(self) -> None:
+        self.dismiss()
+
+    def action_finish(self) -> None:
+        try:
+            after = self.session.finish()
+        except OSError:
+            self.query_one("#save-error", Label).update(
+                "保存に失敗しました。保存先を確認して再試行してください。"
+            )
+            return
+        self.dismiss(after)
+
+    def action_details(self) -> None:
+        self.app.push_screen(SessionDetails(self.session))
+
+
 class SessionScreen(Screen):
     BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "menu"),
         Binding("d,D", "toggle_debug"),
         Binding("s,S", "details"),
         Binding("pageup", "previous_page", priority=True),
@@ -77,6 +145,13 @@ class SessionScreen(Screen):
 
     def action_details(self) -> None:
         self.app.push_screen(SessionDetails(self.session))
+
+    def action_menu(self) -> None:
+        def show_result(after: Character | None) -> None:
+            if after is not None:
+                self.app.switch_screen(SessionResult(self.session.character, after))
+
+        self.app.push_screen(SessionMenu(self.session), show_result)
 
     def action_tab(self, step: int) -> None:
         self.tab_index = (self.tab_index + step) % len(self.tabs)
@@ -215,12 +290,13 @@ class SessionScreen(Screen):
             debug = Button("D デバッグ オフ", id="debug", action="screen.toggle_debug")
             debug.active_effect_duration = 0
             yield debug
+            yield Button("Esc メニュー", id="menu", action="screen.menu")
         yield Label("← → / Tab / Shift+Tab タブ   ↑ ↓ 選択   Enter 決定   1〜9 実行")
         yield Label("PageUp / PageDown 履歴   End 最新   クリック 選択・実行   Q 終了")
 
 
 class CityOfNight(App[None]):
-    BINDINGS: ClassVar[list[BindingType]] = [("q", "quit", "終了")]
+    BINDINGS: ClassVar[list[BindingType]] = [("q,Q", "quit", "終了")]
     CSS = """
     Screen { align: center middle; }
     SessionScreen { align: left top; padding: 1 0; }
@@ -249,8 +325,38 @@ class CityOfNight(App[None]):
                 self._start_new(True)
         elif event.button.id == "resume":
             self.push_screen(SessionScreen(start_session(self.save_path)))
-        elif event.button.id == "quit":
-            self.exit()
+        elif event.button.id == "next":
+            self.switch_screen(SessionScreen(start_session(self.save_path)))
+        elif event.button.id in ("title", "quit"):
+            self.leave(event.button.id == "title")
+
+    async def action_quit(self) -> None:
+        self.leave(False)
+
+    def leave(self, to_title: bool) -> None:
+        if isinstance(self.screen, ConfirmDiscard):
+            return
+
+        def complete(confirmed: bool | None) -> None:
+            if not confirmed:
+                return
+            if to_title:
+                while len(self.screen_stack) > 1:
+                    self.pop_screen()
+                resume = self.screen.query_one("#resume", Button)
+                resume.disabled = not self.save_path.is_file()
+                if not resume.disabled:
+                    resume.focus()
+            else:
+                self.exit()
+
+        if any(
+            isinstance(screen, SessionScreen) and screen.session.history
+            for screen in self.screen_stack
+        ):
+            self.push_screen(ConfirmDiscard(), complete)
+        else:
+            complete(True)
 
     def _start_new(self, confirmed: bool | None) -> None:
         if confirmed:
