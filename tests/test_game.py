@@ -113,5 +113,11 @@ def test_progress_stays_with_person_without_automatic_settlement():
 
 def test_only_full_completion_unlocks_next_offer():
     g = game.new_game()
-    g.finished.update({"akari1": True, "rei1": False})
+    g.accept_request("akari1")
+    akari = g.people["akari"].character
+    levels = MappingProxyType({**akari.ability_levels, "M": 1})
+    g.update_person(replace(akari, affection=40, ability_levels=levels), 100)
+    g.settle()
+    g.accept_request("rei1")
+    g.settle()
     assert [o.id for o in g.available_requests()] == ["akari2", "mio1"]

@@ -1,12 +1,26 @@
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
+from typing import Literal
 
-from . import Character, Session
+from . import Character, EndState, Session, write_json
 
 _DAILY_RECOVERY = 20
 _REST_RECOVERY = 30
+_MANUAL_SLOTS = range(1, 11)
+
+type Slot = int | Literal["auto"]
+
+
+def _slot_path(save_dir: Path, slot: Slot) -> Path:
+    if slot == "auto":
+        return save_dir / "auto.json"
+    if slot not in _MANUAL_SLOTS:
+        raise ValueError("手動保存の枠は1〜10で指定してください")
+    return save_dir / f"slot{slot}.json"
 
 
 @dataclass(frozen=True)
@@ -116,12 +130,16 @@ class Settlement:
     achieved: tuple[bool, ...]
     payment: int
 
+    @property
+    def completed(self) -> bool:
+        return all(self.achieved)
+
 
 @dataclass
 class Game:
     definitions: Definitions
     people: dict[str, Person]
-    finished: dict[str, bool]
+    finished: dict[str, Settlement]
     day: int = 1
     money: int = 0
     trained_id: str | None = None
@@ -129,6 +147,7 @@ class Game:
     active: Offer | None = None
     accepted_day: int = 0
     session: Session | None = None
+    save_dir: Path | None = None
 
     @property
     def session_done(self) -> bool:
@@ -141,20 +160,76 @@ class Game:
     def update_person(self, character: Character, stamina: int) -> None:
         self.people[character.character_id] = Person(character, stamina)
 
+    def _offer(self, request_id: str) -> Offer:
+        r = self.definitions.requests[request_id]
+        return Offer(
+            r.id,
+            r.title,
+            r.description,
+            self.definitions.characters[r.character_id].profile,
+            r.days,
+            r.goals,
+            r.bonus,
+        )
+
+    def save(self, slot: int) -> None:
+        """手動枠に保存する。"""
+        if self.save_dir is None:
+            raise ValueError("保存先が指定されていません")
+        if self.session is not None:
+            raise ValueError("進行中のセッションがあります")
+        self._write(_slot_path(self.save_dir, slot))
+
+    @contextmanager
+    def _autosaving(self) -> Iterator[None]:
+        """変更後に自動保存し、失敗した場合は変更前の状態に戻す。"""
+        before = replace(self, people=self.people.copy(), finished=self.finished.copy())
+        try:
+            yield
+            if self.save_dir is not None:
+                self._write(_slot_path(self.save_dir, "auto"))
+        except BaseException:
+            vars(self).update(vars(before))
+            raise
+
+    def _write(self, path: Path) -> None:
+        data = {
+            "day": self.day,
+            "money": self.money,
+            "active": self.active and self.active.id,
+            "accepted_day": self.accepted_day,
+            "trained_id": self.trained_id,
+            "finished": {
+                key: {"achieved": result.achieved, "payment": result.payment}
+                for key, result in self.finished.items()
+            },
+            "people": {
+                key: {
+                    "affection": person.character.affection,
+                    "experience": dict(person.character.experience),
+                    "ability_levels": dict(person.character.ability_levels),
+                    "traits": person.character.traits,
+                    "marks": person.character.marks,
+                    "stamina": person.stamina,
+                }
+                for key, person in self.people.items()
+            },
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, data)
+
     def available_requests(self) -> list[Offer]:
         return [
-            Offer(
-                r.id,
-                r.title,
-                r.description,
-                self.definitions.characters[r.character_id].profile,
-                r.days,
-                r.goals,
-                r.bonus,
-            )
+            self._offer(r.id)
             for r in self.definitions.requests.values()
             if r.id not in self.finished
-            and (r.prerequisite is None or self.finished.get(r.prerequisite, False))
+            and (
+                r.prerequisite is None
+                or (
+                    r.prerequisite in self.finished
+                    and self.finished[r.prerequisite].completed
+                )
+            )
         ]
 
     def accept_request(self, request_id: str) -> None:
@@ -163,8 +238,9 @@ class Game:
         offer = next((o for o in self.available_requests() if o.id == request_id), None)
         if offer is None:
             raise ValueError("候補にない依頼です")
-        self.active = offer
-        self.accepted_day = self.day
+        with self._autosaving():
+            self.active = offer
+            self.accepted_day = self.day
 
     def start_session(self) -> Session:
         contract = self.current_contract()
@@ -187,48 +263,60 @@ class Game:
             raise ValueError("進行中のセッションがあります")
         contract = self.current_contract()
         expiring = contract is not None and contract.remaining_days == 1
-        settlement = self.settle() if expiring else None
-        for key, person in self.people.items():
-            recovery = _DAILY_RECOVERY
-            if key != self.trained_id:
-                recovery += _REST_RECOVERY
-            limit = self.definitions.characters[key].max_stamina
-            self.people[key] = replace(
-                person, stamina=min(limit, person.stamina + recovery)
-            )
-        self.day += 1
-        self.trained_id = None
+        # 満了時の精算と回復を分けて保存すると、再開時に重複しうる。
+        with self._autosaving():
+            settlement = self._settle() if expiring else None
+            for key, person in self.people.items():
+                recovery = _DAILY_RECOVERY
+                if key != self.trained_id:
+                    recovery += _REST_RECOVERY
+                limit = self.definitions.characters[key].max_stamina
+                self.people[key] = replace(
+                    person, stamina=min(limit, person.stamina + recovery)
+                )
+            self.day += 1
+            self.trained_id = None
         return settlement
 
     def finish_session(self) -> Character:
         session = self.session
         if session is None or session.stamina is None:
             raise ValueError("進行中のセッションがありません")
-        after = session.finish()
-        self.update_person(after, 1 if session.exhausted else session.stamina)
-        self.session = None
-        self.trained_id = after.character_id
-        return after
+        stamina = 1 if session.exhausted else session.stamina
+
+        def commit(after: Character, _state: EndState) -> Character:
+            with self._autosaving():
+                self.update_person(after, stamina)
+                self.session = None
+                self.trained_id = after.character_id
+            return after
+
+        # 確定前のイベント内で保存し、失敗してもセッションを終了し直せるようにする。
+        return session.finish(after_update=(commit,))
 
     def settle(self) -> Settlement:
+        with self._autosaving():
+            return self._settle()
+
+    def _settle(self) -> Settlement:
         contract = self.current_contract()
         if contract is None:
             raise ValueError("契約中の依頼がありません")
         if self.session is not None:
             raise ValueError("進行中のセッションがあります")
         offer = contract.offer
-        completed = all(contract.achieved)
         payment = sum(
             goal.reward
             for goal, achieved in zip(offer.goals, contract.achieved, strict=True)
             if achieved
         )
-        if completed:
+        if all(contract.achieved):
             payment += offer.bonus
+        settlement = Settlement(offer, contract.achieved, payment)
         self.money += payment
-        self.finished[offer.id] = completed
+        self.finished[offer.id] = settlement
         self.active = None
-        return Settlement(offer, contract.achieved, payment)
+        return settlement
 
     def current_contract(self) -> Contract | None:
         offer = self.active
@@ -257,7 +345,9 @@ class Game:
         )
 
 
-def new_game(definitions: Definitions | None = None) -> Game:
+def new_game(
+    definitions: Definitions | None = None, save_dir: Path | None = None
+) -> Game:
     data = definitions or load_definitions()
     people = {
         key: Person(
@@ -272,4 +362,38 @@ def new_game(definitions: Definitions | None = None) -> Game:
         )
         for key, d in data.characters.items()
     }
-    return Game(data, people, {})
+    return Game(data, people, {}, save_dir=save_dir)
+
+
+def load_game(
+    save_dir: Path,
+    slot: Slot = "auto",
+    definitions: Definitions | None = None,
+) -> Game:
+    path = _slot_path(save_dir, slot)
+    if not path.exists():
+        raise ValueError("保存データがありません")
+    data = json.loads(path.read_text(encoding="utf8"))
+    game = new_game(definitions, save_dir)
+    game.day = data["day"]
+    game.money = data["money"]
+    game.active = data["active"] and game._offer(data["active"])
+    game.accepted_day = data["accepted_day"]
+    game.trained_id = data["trained_id"]
+    for key, row in data["finished"].items():
+        game.finished[key] = Settlement(
+            game._offer(key), tuple(row["achieved"]), row["payment"]
+        )
+    for key, row in data["people"].items():
+        game.people[key] = Person(
+            replace(
+                game.people[key].character,
+                affection=row["affection"],
+                experience=MappingProxyType(row["experience"]),
+                ability_levels=MappingProxyType(row["ability_levels"]),
+                traits=tuple(row["traits"]),
+                marks=tuple(row["marks"]),
+            ),
+            row["stamina"],
+        )
+    return game
