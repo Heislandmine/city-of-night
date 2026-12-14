@@ -18,10 +18,12 @@ class Character:
 
 
 def _grow(character: Character) -> Character:
-    if character.experience["M"] < 100 or character.ability_levels["M"] >= 1:
+    experience = character.experience["M"]
+    level = sum(experience >= threshold for threshold in (30, 70, 120))
+    if character.ability_levels["M"] >= level:
         return character
     levels = dict(character.ability_levels)
-    levels["M"] = 1
+    levels["M"] = level
     return replace(character, ability_levels=MappingProxyType(levels))
 
 
