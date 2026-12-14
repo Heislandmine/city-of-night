@@ -183,7 +183,7 @@ def test_育成後に同日中に別の人物を受注しても休養の対象�
     set_stamina(g, akari=30, rei=30)
     g.start_session()
     g.finish_session()
-    g.active = None
+    g.settle()
     g.accept_request("rei1")
     with pytest.raises(ValueError, match="本日"):
         g.start_session()
@@ -211,7 +211,7 @@ def test_契約最終日までは育成でき満了後は開始できない():
         g.finish_session()
         g.next_day()
     assert g.day == 6
-    with pytest.raises(ValueError, match="契約期間"):
+    with pytest.raises(ValueError, match="契約中の依頼がありません"):
         g.start_session()
 
 
