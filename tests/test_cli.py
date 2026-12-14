@@ -1,8 +1,11 @@
 import subprocess
 import sys
+from io import StringIO
 from pathlib import Path
 
 import pytest
+
+from city_of_night.__main__ import main
 
 
 @pytest.fixture(autouse=True)
@@ -162,3 +165,37 @@ def test_デバッグで好感度80のキスの成功条件と拒絶感を表示
     assert "コマンド実行力 20  実行難度 20" in output
     assert "拒絶感 4\n" in output
     assert "ムード・拒絶感 0.66" in output
+
+
+def test_必要ムードだけが下がるときはレベルを表示しない():
+    output = run_cli("会話\nキス\nキス\n終了\n")
+    result = output.split("【終了結果】")[-1]
+    assert "Mアビリティ" not in result
+    assert "キスの必要ムード  50  -15  35" in result
+
+
+def test_複数段階成長するとレベルと必要ムードの開始時からの変化を表示する():
+    output = run_cli("会話\n" + "キス\n" * 11 + "終了\n")
+    result = output.split("【終了結果】")[-1]
+    assert "Mアビリティ  Lv.0  +2  Lv.2\nキスの必要ムード  50  -30  20" in result
+
+
+def test_レベルだけが上がるときは必要ムードを表示しない():
+    run_cli("会話\n" * 10 + "終了\n")
+    output = run_cli("キス\n" * 7 + "終了\n")
+    result = output.split("【終了結果】")[-1]
+    assert "Mアビリティ  Lv.0  +1  Lv.1" in result
+    assert "キスの必要ムード" not in result
+
+
+def test_保存先の置換に失敗したら終了結果を表示しない(monkeypatch, capsys):
+    def interrupt(source, destination):
+        raise PermissionError("置換失敗")
+
+    monkeypatch.setattr("os.replace", interrupt)
+    monkeypatch.setattr(sys, "stdin", StringIO("会話\n" + "キス\n" * 5 + "終了\n"))
+    with pytest.raises(PermissionError, match="置換失敗"):
+        main()
+    output = capsys.readouterr().out
+    assert "【終了結果】" not in output
+    assert "【操作】再開始" not in output
