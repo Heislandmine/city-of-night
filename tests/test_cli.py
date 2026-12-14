@@ -1,5 +1,14 @@
 import subprocess
 import sys
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolated_save(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
+    monkeypatch.chdir(tmp_path)
 
 
 def test_起動すると初期状態とコマンド名だけの選択肢が表示される():
@@ -89,3 +98,37 @@ def test_デバッグはターンを進めず切り替えられ失敗と成功�
     assert "経験補正" in output
     assert "ムード 直接 10  間接 1.1" in output
     assert "好感度 直接 10  間接 0" in output
+
+
+def test_終了すると変化した項目だけを表示しゲーム終了後も引き継ぐ():
+    output = run_cli("キス\n会話\nキス\n終了\nゲーム終了\n会話\n")
+    assert "【操作】終了" not in output.split("キス 失敗")[0]
+    assert output.count("【操作】終了") == 3
+    assert output.split("【終了結果】")[-1].strip().splitlines() == [
+        "項目  開始時  増減  確定後",
+        "好感度  30  +15  45",
+        "M経験  0  +5.5  5.5",
+        "【操作】再開始  ゲーム終了",
+    ]
+    restarted = run_cli("")
+    assert "好感度 45" in restarted
+    assert "経験  B 0  C 0  V 0  A 0  M 5.5" in restarted
+
+
+def test_再開始後に入力が途絶えたら確定済みの成果だけが残る():
+    output = run_cli("終了\n会話\n終了\n会話\n再開始\n会話\n")
+    assert "1ターン目の応答後から終了できます" in output
+    assert output.count("1ターン目\n") == 2
+    restarted = output.rsplit("アカリ  1ターン目", 1)[1]
+    assert "好感度 35" in restarted
+    assert "行動履歴 なし" in restarted
+    assert "好感度増減量 +5" in restarted
+    assert "好感度 35" in run_cli("")
+
+
+def test_失敗だけで終了すると変更がないことを示す():
+    output = run_cli("キス\n終了\nゲーム終了\n再開始\n")
+    assert output.split("【終了結果】")[-1].strip().splitlines() == [
+        "変更なし",
+        "【操作】再開始  ゲーム終了",
+    ]

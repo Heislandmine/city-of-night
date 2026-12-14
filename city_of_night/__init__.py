@@ -1,4 +1,8 @@
-from dataclasses import dataclass, field
+import json
+import os
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from types import MappingProxyType
 
 
@@ -65,8 +69,54 @@ class Session:
     )
     history: tuple[ActionRecord, ...] = ()
     results: SessionResults = field(default_factory=SessionResults)
+    save_path: Path | None = None
+    _finished: bool = field(default=False, init=False)
+
+    def _ensure_active(self) -> None:
+        if self._finished:
+            raise ValueError("このセッションは終了しています。")
+
+    def finish(self) -> Character:
+        self._ensure_active()
+        if not self.history:
+            raise ValueError("1ターン目の応答後から終了できます。")
+        before = self.character
+        experience = {
+            part: value + self.results.gained_experience[part]
+            for part, value in before.experience.items()
+        }
+        after = replace(
+            before,
+            experience=MappingProxyType(experience),
+            affection=max(
+                -100, min(100, before.affection + self.results.affection_change)
+            ),
+        )
+        if self.save_path is not None:
+            data = {
+                "name": after.name,
+                "experience": experience,
+                "affection": after.affection,
+                "ability_levels": dict(after.ability_levels),
+                "traits": after.traits,
+                "marks": after.marks,
+            }
+            temporary_path = None
+            try:
+                with NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=self.save_path.parent, delete=False
+                ) as temporary:
+                    temporary_path = Path(temporary.name)
+                    json.dump(data, temporary, ensure_ascii=False)
+                os.replace(temporary_path, self.save_path)
+            finally:
+                if temporary_path is not None:
+                    temporary_path.unlink(missing_ok=True)
+        self._finished = True
+        return after
 
     def play_turn(self, command: str) -> Response:
+        self._ensure_active()
         if command not in self.commands:
             raise ValueError(f"未対応のコマンドです。{command}")
         if command == "会話":
@@ -124,12 +174,26 @@ class Session:
         return Response(action, line, details)
 
 
-def start_session() -> Session:
+def start_session(save_path: Path | None = None) -> Session:
+    if save_path is not None and save_path.exists():
+        data = json.loads(save_path.read_text(encoding="utf-8"))
+        return Session(
+            save_path=save_path,
+            character=Character(
+                name=data["name"],
+                experience=MappingProxyType(data["experience"]),
+                affection=data["affection"],
+                ability_levels=MappingProxyType(data["ability_levels"]),
+                traits=tuple(data["traits"]),
+                marks=tuple(data["marks"]),
+            ),
+        )
     return Session(
+        save_path=save_path,
         character=Character(
             name="アカリ",
             affection=30,
             experience=MappingProxyType(dict.fromkeys("BCVAM", 0.0)),
             ability_levels=MappingProxyType(dict.fromkeys("BCVAM", 0)),
-        )
+        ),
     )

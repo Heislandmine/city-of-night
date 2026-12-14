@@ -132,3 +132,68 @@ def test_未知の入力はターンを消費しない():
     with pytest.raises(ValueError):
         session.play_turn("不明")
     assert session == start_session()
+
+
+def test_終了後は永続状態だけを引き継ぐ(tmp_path):
+    path = tmp_path / "save.json"
+    session = start_session(path)
+    for command in ("キス", "会話", "キス"):
+        session.play_turn(command)
+    after = session.finish()
+    assert after.affection == 45
+    assert after.experience == pytest.approx(ZERO_VALUES | {"M": 5.5})
+    restarted = start_session(path)
+    assert restarted.character == after
+    assert restarted.history == ()
+    assert restarted.mood == 20
+    assert restarted.lubrication == 0
+    assert restarted.pleasure == ZERO_VALUES
+    assert restarted.results.affection_change == 0
+    assert restarted.results.gained_experience == ZERO_VALUES
+
+
+def test_確定直前に中断しても前回の永続状態だけが残る(tmp_path, monkeypatch):
+    path = tmp_path / "save.json"
+    first = start_session(path)
+    first.play_turn("会話")
+    previous = first.finish()
+    session = start_session(path)
+    session.play_turn("会話")
+    session.play_turn("キス")
+
+    def interrupt(source, destination):
+        raise PermissionError("置換失敗")
+
+    monkeypatch.setattr("os.replace", interrupt)
+    with pytest.raises(PermissionError):
+        session.finish()
+    assert start_session(path).character == previous
+
+
+@pytest.mark.parametrize(
+    ("before", "change", "after"), [(99, 5, 100), (-99, -5, -100), (2, -5, -3)]
+)
+def test_好感度は負の値を許し上下限を守る(before, change, after):
+    session = start_session()
+    session.character = replace(session.character, affection=before)
+    session.play_turn("会話")
+    session.results.affection_change = change
+    assert session.finish().affection == after
+
+
+def test_応答前には終了できず失敗の応答後には終了できる():
+    session = start_session()
+    with pytest.raises(ValueError):
+        session.finish()
+    session.play_turn("キス")
+    assert session.finish() == session.character
+
+
+def test_終了済みのセッションでは続行も再確定もできない():
+    session = start_session()
+    session.play_turn("会話")
+    session.finish()
+    with pytest.raises(ValueError):
+        session.play_turn("会話")
+    with pytest.raises(ValueError):
+        session.finish()

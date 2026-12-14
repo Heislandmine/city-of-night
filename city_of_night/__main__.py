@@ -1,8 +1,11 @@
 import sys
 from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 
-from . import ActionRecord, Session, TurnDetails, start_session
+from . import ActionRecord, Character, Session, TurnDetails, start_session
+
+SAVE_PATH = Path("save.json")
 
 
 def _action_label(action: ActionRecord) -> str:
@@ -39,6 +42,25 @@ def _show_session(session: Session) -> None:
     print("獲得経験 ", _by_part(session.results.gained_experience))
     print("\n【コマンド】")
     print("  ".join(session.commands))
+    if session.history:
+        print("【操作】終了")
+
+
+def _show_result(before: Character, after: Character) -> None:
+    print("【終了結果】")
+    print("変更なし" if before == after else "項目  開始時  増減  確定後")
+    rows = [("好感度", before.affection, after.affection)]
+    rows.extend(
+        (f"{part}経験", value, after.experience[part])
+        for part, value in before.experience.items()
+    )
+    for label, old, new in rows:
+        if new != old:
+            sign = "+" if new > old else ""
+            print(
+                f"{label}  {_number(old)}  {sign}{_number(new - old)}  {_number(new)}"
+            )
+    print("【操作】再開始  ゲーム終了")
 
 
 def _show_details(details: TurnDetails) -> None:
@@ -71,17 +93,31 @@ def _show_details(details: TurnDetails) -> None:
 
 
 def main() -> None:
-    session = start_session()
+    session = start_session(SAVE_PATH)
     debug = False
     print("コマンド名を入力してください。「デバッグ」で詳細表示を切り替えます。")
     _show_session(session)
     for line in sys.stdin:
         command = line.strip()
+        if session is None:
+            if command == "ゲーム終了":
+                return
+            if command == "再開始":
+                session = start_session(SAVE_PATH)
+                _show_session(session)
+            else:
+                print("「再開始」または「ゲーム終了」を入力してください。")
+            continue
         if command == "デバッグ":
             debug = not debug
             print("デバッグ表示", "オン" if debug else "オフ")
             continue
         try:
+            if command == "終了":
+                after = session.finish()
+                _show_result(session.character, after)
+                session = None
+                continue
             response = session.play_turn(command)
         except ValueError as error:
             print(error, "もう一度入力してください。")
