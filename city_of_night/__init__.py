@@ -23,6 +23,21 @@ class Character:
     character_id: str = _DEFAULT_CHARACTER_ID
 
 
+def write_json(path: Path, data: object) -> None:
+    """一時ファイルに書いてから置き換え、失敗時に元のファイルを残す。"""
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            json.dump(data, temporary, ensure_ascii=False)
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def _grow(character: Character) -> Character:
     experience = character.experience["M"]
     level = sum(experience >= threshold for threshold in (30, 70, 120))
@@ -230,17 +245,7 @@ class Session:
                 "traits": after.traits,
                 "marks": after.marks,
             }
-            temporary_path = None
-            try:
-                with NamedTemporaryFile(
-                    mode="w", encoding="utf-8", dir=self.save_path.parent, delete=False
-                ) as temporary:
-                    temporary_path = Path(temporary.name)
-                    json.dump(data, temporary, ensure_ascii=False)
-                os.replace(temporary_path, self.save_path)
-            finally:
-                if temporary_path is not None:
-                    temporary_path.unlink(missing_ok=True)
+            write_json(self.save_path, data)
         self._finished = True
         return after
 
