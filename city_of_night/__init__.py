@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -16,6 +17,14 @@ class Character:
     marks: tuple[str, ...] = ()
 
 
+def _grow(character: Character) -> Character:
+    if character.experience["M"] < 100 or character.ability_levels["M"] >= 1:
+        return character
+    levels = dict(character.ability_levels)
+    levels["M"] = 1
+    return replace(character, ability_levels=MappingProxyType(levels))
+
+
 @dataclass
 class SessionResults:
     affection_change: float = 0
@@ -29,6 +38,25 @@ class ActionRecord:
     name: str
     command_id: str
     success: bool
+
+
+@dataclass(frozen=True)
+class EndResults:
+    affection_change: float
+    gained_experience: MappingProxyType[str, float]
+    marks: tuple[str, ...] = ()
+    traits: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class EndState:
+    mood: float
+    history: tuple[ActionRecord, ...]
+    results: EndResults
+
+
+type BeforeUpdate = Callable[[Character, EndState], EndState]
+type AfterUpdate = Callable[[Character, EndState], Character]
 
 
 @dataclass(frozen=True)
@@ -108,26 +136,54 @@ class Session:
         if self._finished:
             raise ValueError("このセッションは終了しています。")
 
-    def finish(self) -> Character:
+    def finish(
+        self,
+        *,
+        before_update: tuple[BeforeUpdate, ...] = (),
+        after_update: tuple[AfterUpdate, ...] = (),
+    ) -> Character:
+        """各イベントの戻り値を定義順に引き継ぎ、最後に一括保存する。"""
         self._ensure_active()
         if not self.history:
             raise ValueError("1ターン目の応答後から終了できます。")
         before = self.character
+        state = EndState(
+            self.mood,
+            self.history,
+            EndResults(
+                self.results.affection_change,
+                MappingProxyType(self.results.gained_experience.copy()),
+            ),
+        )
+        for event in before_update:
+            state = event(before, state)
+        results = replace(
+            state.results,
+            gained_experience=MappingProxyType(dict(state.results.gained_experience)),
+        )
+        state = replace(state, results=results)
         experience = {
-            part: value + self.results.gained_experience[part]
+            part: value + results.gained_experience[part]
             for part, value in before.experience.items()
         }
         after = replace(
             before,
             experience=MappingProxyType(experience),
-            affection=max(
-                -100, min(100, before.affection + self.results.affection_change)
-            ),
+            affection=max(-100, min(100, before.affection + results.affection_change)),
         )
+        after = replace(
+            _grow(after),
+            marks=tuple(dict.fromkeys(before.marks + results.marks)),
+            traits=tuple(dict.fromkeys(before.traits + results.traits)),
+        )
+        for update in after_update:
+            after = update(after, state)
+        if after.experience["M"] != experience["M"]:
+            after = _grow(after)
         if self.save_path is not None:
             data = {
                 "name": after.name,
-                "experience": experience,
+                "experience": dict(after.experience),
                 "affection": after.affection,
                 "ability_levels": dict(after.ability_levels),
                 "traits": after.traits,
