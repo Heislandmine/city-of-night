@@ -1,9 +1,12 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 
-from . import Character
+from . import Character, Session
+
+_DAILY_RECOVERY = 20
+_REST_RECOVERY = 30
 
 
 @dataclass(frozen=True)
@@ -114,10 +117,15 @@ class Game:
     finished: dict[str, bool]
     day: int = 1
     money: int = 0
-    session_done: bool = False
+    trained_id: str | None = None
 
     active: Offer | None = None
     accepted_day: int = 0
+    session: Session | None = None
+
+    @property
+    def session_done(self) -> bool:
+        return self.trained_id is not None
 
     def update_person(self, character: Character, stamina: int) -> None:
         self.people[character.character_id] = Person(character, stamina)
@@ -146,6 +154,48 @@ class Game:
             raise ValueError("候補にない依頼です")
         self.active = offer
         self.accepted_day = self.day
+
+    def start_session(self) -> Session:
+        contract = self.current_contract()
+        if contract is None:
+            raise ValueError("契約中の依頼がありません")
+        if self.session is not None:
+            raise ValueError("進行中のセッションがあります")
+        if contract.remaining_days <= 0:
+            raise ValueError("契約期間が終了しています")
+        if self.session_done:
+            raise ValueError("本日のセッションは実施済みです")
+        key = self.definitions.requests[contract.offer.id].character_id
+        self.session = Session(
+            self.people[key].character,
+            stamina=contract.stamina,
+            max_stamina=contract.max_stamina,
+        )
+        return self.session
+
+    def next_day(self) -> None:
+        if self.session is not None:
+            raise ValueError("進行中のセッションがあります")
+        for key, person in self.people.items():
+            recovery = _DAILY_RECOVERY
+            if key != self.trained_id:
+                recovery += _REST_RECOVERY
+            limit = self.definitions.characters[key].max_stamina
+            self.people[key] = replace(
+                person, stamina=min(limit, person.stamina + recovery)
+            )
+        self.day += 1
+        self.trained_id = None
+
+    def finish_session(self) -> Character:
+        session = self.session
+        if session is None or session.stamina is None:
+            raise ValueError("進行中のセッションがありません")
+        after = session.finish()
+        self.update_person(after, 1 if session.exhausted else session.stamina)
+        self.session = None
+        self.trained_id = after.character_id
+        return after
 
     def current_contract(self) -> Contract | None:
         offer = self.active

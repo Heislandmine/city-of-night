@@ -112,6 +112,8 @@ _ITEMS = {
         "アクセサリー", "accessory", "「きらきらしてるね」", 5
     ),
 }
+# 正は回復、負は消費。未記載のコマンドでは体力は変化しない。
+_STAMINA_CHANGES = {"talk": -5, "kiss": -10, "perfume": -1, "accessory": -1}
 _ENVIRONMENT = (
     _AutomaticCommand("照明", "light", "「落ち着く明るさだね」", 5),
     _AutomaticCommand("BGM", "bgm", "「この曲、好きだな」", 5),
@@ -156,6 +158,10 @@ class Session:
     equipped: tuple[str, ...] = ()
     environment: set[str] = field(default_factory=set)
     priorities: dict[str, int] = field(default_factory=dict)
+    # None は体力を扱わない単体セッションを表す。
+    stamina: int | None = None
+    max_stamina: int | None = None
+    stamina_changes: dict[str, int] = field(default_factory=_STAMINA_CHANGES.copy)
     _finished: bool = field(default=False, init=False)
     _dialogue: _Dialogue = field(init=False, repr=False, compare=False)
 
@@ -178,7 +184,7 @@ class Session:
     ) -> Character:
         """各イベントの戻り値を定義順に引き継ぎ、最後に一括保存する。"""
         self._ensure_active()
-        if not self.history:
+        if self.stamina is None and not self.history:
             raise ValueError("1ターン目の応答後から終了できます。")
         before = self.character
         state = EndState(
@@ -249,8 +255,14 @@ class Session:
             for source in _ENVIRONMENT
         }
 
+    @property
+    def exhausted(self) -> bool:
+        return self.stamina is not None and self.stamina < 0
+
     def play_turn(self, command: str) -> Response:
         self._ensure_active()
+        if self.exhausted:
+            raise ValueError("体力が尽きたため、セッションを終了してください。")
         switch = self.switches.get(command)
         power = None
         condition = None
@@ -276,8 +288,16 @@ class Session:
             response = self._switch(action, switch)
         else:
             response = self._respond(action, power, condition)
+        if action.success:
+            self._change_stamina(action.command_id)
         self.history += (action,)
         return replace(response, automatic=automatic)
+
+    def _change_stamina(self, command_id: str) -> None:
+        if self.stamina is not None:
+            self.stamina += self.stamina_changes.get(command_id, 0)
+            if self.max_stamina is not None:
+                self.stamina = min(self.max_stamina, self.stamina)
 
     def _collect_auto(self) -> list[_AutomaticCommand]:
         automatic = tuple(_ITEMS[name] for name in self.equipped) + tuple(
@@ -291,6 +311,7 @@ class Session:
 
     def _execute_auto(self, item: _AutomaticCommand) -> AutomaticResponse:
         self.mood = min(100, self.mood + item.mood)
+        self._change_stamina(item.command_id)
         return AutomaticResponse(item.name, item.command_id, item.line, self.mood)
 
     def _switch(self, action: ActionRecord, switch: _AutomaticCommand) -> Response:
