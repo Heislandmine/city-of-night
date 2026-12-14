@@ -1,10 +1,15 @@
 import json
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import MappingProxyType
+
+_DEFAULT_CHARACTER_ID = "akari"
+_DIALOGUE_DIR = Path(__file__).with_name("dialogue")
+type _Dialogue = dict[str, dict[str, dict[str, dict[str, str]]]]
 
 
 @dataclass(frozen=True)
@@ -15,6 +20,7 @@ class Character:
     ability_levels: MappingProxyType[str, int]
     traits: tuple[str, ...] = ()
     marks: tuple[str, ...] = ()
+    character_id: str = _DEFAULT_CHARACTER_ID
 
 
 def _grow(character: Character) -> Character:
@@ -150,6 +156,14 @@ class Session:
     environment: set[str] = field(default_factory=set)
     priorities: dict[str, int] = field(default_factory=dict)
     _finished: bool = field(default=False, init=False)
+    _dialogue: _Dialogue = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        character_id = self.character.character_id
+        if re.fullmatch(r"[a-z0-9_-]+", character_id) is None:
+            raise ValueError(f"無効なキャラクターIDです。{character_id!r}")
+        path = _DIALOGUE_DIR / f"{character_id}.json"
+        self._dialogue = json.loads(path.read_text(encoding="utf-8"))
 
     def _ensure_active(self) -> None:
         if self._finished:
@@ -201,6 +215,7 @@ class Session:
             after = _grow(after)
         if self.save_path is not None:
             data = {
+                "character_id": after.character_id,
                 "name": after.name,
                 "experience": dict(after.experience),
                 "affection": after.affection,
@@ -319,12 +334,10 @@ class Session:
         self.results.affection_change += effect.affection
         self.results.gained_experience["M"] += effect.pleasure_m * 100
 
-        if not kiss:
-            line = "「ふふっ、そうなんだ」"
-        elif action.success:
-            line = "「……ちょっと照れるね」"
-        else:
-            line = "「……まだ、そういう気分じゃないの」"
+        outcome = "success" if action.success else "failure"
+        affection = "50_or_more" if self.character.affection >= 50 else "below_50"
+        ability_level = "1_or_more" if self.character.ability_levels["M"] >= 1 else "0"
+        line = self._dialogue[action.command_id][outcome][affection][ability_level]
         details = TurnDetails(
             power,
             effect.rejection,
@@ -351,6 +364,7 @@ def start_session(save_path: Path | None = None) -> Session:
                 ability_levels=MappingProxyType(data["ability_levels"]),
                 traits=tuple(data["traits"]),
                 marks=tuple(data["marks"]),
+                character_id=data.get("character_id", _DEFAULT_CHARACTER_ID),
             ),
         )
     return Session(
