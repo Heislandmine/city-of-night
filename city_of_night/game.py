@@ -110,6 +110,13 @@ class Contract:
     achieved: tuple[bool, ...]
 
 
+@dataclass(frozen=True)
+class Settlement:
+    offer: Offer
+    achieved: tuple[bool, ...]
+    payment: int
+
+
 @dataclass
 class Game:
     definitions: Definitions
@@ -126,6 +133,10 @@ class Game:
     @property
     def session_done(self) -> bool:
         return self.trained_id is not None
+
+    @property
+    def prototype_finished(self) -> bool:
+        return self.active is None and not self.available_requests()
 
     def update_person(self, character: Character, stamina: int) -> None:
         self.people[character.character_id] = Person(character, stamina)
@@ -161,8 +172,6 @@ class Game:
             raise ValueError("契約中の依頼がありません")
         if self.session is not None:
             raise ValueError("進行中のセッションがあります")
-        if contract.remaining_days <= 0:
-            raise ValueError("契約期間が終了しています")
         if self.session_done:
             raise ValueError("本日のセッションは実施済みです")
         key = self.definitions.requests[contract.offer.id].character_id
@@ -173,9 +182,12 @@ class Game:
         )
         return self.session
 
-    def next_day(self) -> None:
+    def next_day(self) -> Settlement | None:
         if self.session is not None:
             raise ValueError("進行中のセッションがあります")
+        contract = self.current_contract()
+        expiring = contract is not None and contract.remaining_days == 1
+        settlement = self.settle() if expiring else None
         for key, person in self.people.items():
             recovery = _DAILY_RECOVERY
             if key != self.trained_id:
@@ -186,6 +198,7 @@ class Game:
             )
         self.day += 1
         self.trained_id = None
+        return settlement
 
     def finish_session(self) -> Character:
         session = self.session
@@ -196,6 +209,26 @@ class Game:
         self.session = None
         self.trained_id = after.character_id
         return after
+
+    def settle(self) -> Settlement:
+        contract = self.current_contract()
+        if contract is None:
+            raise ValueError("契約中の依頼がありません")
+        if self.session is not None:
+            raise ValueError("進行中のセッションがあります")
+        offer = contract.offer
+        completed = all(contract.achieved)
+        payment = sum(
+            goal.reward
+            for goal, achieved in zip(offer.goals, contract.achieved, strict=True)
+            if achieved
+        )
+        if completed:
+            payment += offer.bonus
+        self.money += payment
+        self.finished[offer.id] = completed
+        self.active = None
+        return Settlement(offer, contract.achieved, payment)
 
     def current_contract(self) -> Contract | None:
         offer = self.active
