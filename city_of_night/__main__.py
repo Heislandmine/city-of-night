@@ -1,16 +1,16 @@
 import sys
 from argparse import ArgumentParser
-from collections.abc import Mapping
 from pathlib import Path
 
 from . import (
     ActionRecord,
     Character,
     Session,
-    TurnDetails,
     kiss_condition,
     start_session,
 )
+from .formatting import by_part as _by_part
+from .formatting import detail_lines
 from .formatting import number as _number
 
 SAVE_PATH = Path("save.json")
@@ -18,12 +18,6 @@ SAVE_PATH = Path("save.json")
 
 def _action_label(action: ActionRecord) -> str:
     return f"{action.name} {'成功' if action.success else '失敗'}"
-
-
-def _by_part(values: Mapping[str, float], prefix: str = "", places: int = 2) -> str:
-    return "  ".join(
-        f"{part} {prefix}{_number(value, places)}" for part, value in values.items()
-    )
 
 
 def _show_session(session: Session) -> None:
@@ -75,43 +69,6 @@ def _show_result(before: Character, after: Character) -> None:
     print("【操作】再開始  ゲーム終了")
 
 
-def _show_details(details: TurnDetails) -> None:
-    print("【判定と効果】")
-    if details.power is None:
-        print("成功条件 常に成功  コマンド実行力・実行難度 なし")
-    elif details.kiss_condition is None:
-        print("成功条件 好感度30未満のため必ず失敗")
-        print(f"コマンド実行力 {_number(details.power)}  実行難度 なし")
-    else:
-        condition = details.kiss_condition
-        print(
-            f"成功条件 ムード{condition.difficulty}以上かつ好感度{condition.minimum_affection}以上"
-        )
-        print(
-            f"コマンド実行力 {_number(details.power)}  実行難度 {condition.difficulty}"
-        )
-    print(
-        "拒絶感",
-        "発生なし" if details.rejection is None else _number(details.rejection),
-    )
-    print("基本効果量  B 0  C 0  V 0  A 0  M", _number(details.base_m, 4))
-    if details.rejection is None:
-        print("快感・経験補正 適用なし")
-    else:
-        print(
-            "快感補正  ムード・拒絶感",
-            _number(details.mood_multiplier, 4),
-            " 潤滑 1  Mアビリティ",
-            _number(details.ability_multiplier),
-            " 素質 1",
-        )
-        print("経験補正  アビリティ 1  素質 1")
-    print(
-        f"ムード 直接 {_number(details.direct_mood)}  間接 {_number(details.indirect_mood)}"
-    )
-    print(f"好感度 直接 {_number(details.affection)}  間接 0")
-
-
 def _run_cli(initial_session: Session) -> None:
     session: Session | None = initial_session
     debug = False
@@ -150,7 +107,7 @@ def _run_cli(initial_session: Session) -> None:
         print(_action_label(response.action))
         print(response.line)
         if debug:
-            _show_details(response.details)
+            print(*detail_lines(response.details), sep="\n")
         _show_session(session)
 
 

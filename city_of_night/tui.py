@@ -8,7 +8,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Label, Log
 
 from . import Session, start_session
-from .formatting import number, signed
+from .formatting import by_part, detail_lines, number, signed
 
 
 class ConfirmOverwrite(ModalScreen[bool]):
@@ -22,8 +22,32 @@ class ConfirmOverwrite(ModalScreen[bool]):
         self.dismiss(event.button.id == "confirm")
 
 
+class SessionDetails(ModalScreen[None]):
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "back", "戻る")]
+
+    def __init__(self, session: Session):
+        super().__init__()
+        self.session = session
+
+    def compose(self) -> ComposeResult:
+        character = self.session.character
+        results = self.session.results
+        yield Label(f"【{character.name}の詳細】")
+        yield Label(f"アビリティ  {by_part(character.ability_levels, 'Lv.')}")
+        yield Label(f"経験  {by_part(character.experience)}")
+        yield Label(f"累積快感  {by_part(self.session.pleasure, places=4)}")
+        yield Label(f"獲得経験  {by_part(results.gained_experience)}")
+        yield Label(f"好感度増減量 {signed(results.affection_change)}")
+        yield Button("Esc 戻る", id="back", action="screen.back")
+
+    def action_back(self) -> None:
+        self.dismiss()
+
+
 class SessionScreen(Screen):
     BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("d,D", "toggle_debug"),
+        Binding("s,S", "details"),
         Binding("pageup", "previous_page", priority=True),
         Binding("pagedown", "next_page", priority=True),
         Binding("end", "latest", priority=True),
@@ -45,6 +69,14 @@ class SessionScreen(Screen):
             return ()
         endings = ("装着", "解除") if self.tab_index == 1 else ("オン", "オフ")
         return tuple(name for name in self.session.switches if name.endswith(endings))
+
+    def action_toggle_debug(self) -> None:
+        self.debug_enabled = not self.debug_enabled
+        state = "オン" if self.debug_enabled else "オフ"
+        self.query_one("#debug", Button).label = f"D デバッグ {state}"
+
+    def action_details(self) -> None:
+        self.app.push_screen(SessionDetails(self.session))
 
     def action_tab(self, step: int) -> None:
         self.tab_index = (self.tab_index + step) % len(self.tabs)
@@ -110,6 +142,8 @@ class SessionScreen(Screen):
                 ]
             )
             mood = auto.mood_after
+            if self.debug_enabled:
+                log.write_line(f"ムード {number(mood)}")
         outcome = "成功" if response.action.success else "失敗"
         changes = []
         if session.mood != mood:
@@ -136,6 +170,8 @@ class SessionScreen(Screen):
             log.write_line(
                 f"M快感 {signed(response.details.pleasure_m, 4)}  M経験 {signed(gained)}"
             )
+        if self.debug_enabled:
+            log.write_lines(detail_lines(response.details))
         self.query_one("#status", Label).update(self.status_text())
         self.query_one("#active", Label).update(f"装着 {items}    環境 {environment}")
         self.update_choices()
@@ -147,6 +183,7 @@ class SessionScreen(Screen):
     def __init__(self, session: Session):
         super().__init__()
         self.session = session
+        self.debug_enabled = False
         self.tab_index = 0
         self.selected = 0
 
@@ -173,6 +210,11 @@ class SessionScreen(Screen):
             empty.display = False
             yield empty
         yield Log()
+        with Horizontal():
+            yield Button("S 詳細", id="details", action="screen.details")
+            debug = Button("D デバッグ オフ", id="debug", action="screen.toggle_debug")
+            debug.active_effect_duration = 0
+            yield debug
         yield Label("← → / Tab / Shift+Tab タブ   ↑ ↓ 選択   Enter 決定   1〜9 実行")
         yield Label("PageUp / PageDown 履歴   End 最新   クリック 選択・実行   Q 終了")
 
