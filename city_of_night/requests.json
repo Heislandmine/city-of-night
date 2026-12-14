@@ -1,0 +1,182 @@
+{
+  "akari1": {
+    "title": "初めての朗読",
+    "description": "初めての朗読に向けてアカリと信頼を築く。",
+    "character_id": "akari",
+    "days": 3,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 40,
+        "reward": 100
+      },
+      {
+        "stat": "M",
+        "target": 1,
+        "reward": 150
+      }
+    ],
+    "bonus": 50,
+    "prerequisite": null
+  },
+  "akari2": {
+    "title": "二人で読む物語",
+    "description": "二人で読む物語に向けてアカリと息を合わせる。",
+    "character_id": "akari",
+    "days": 4,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 60,
+        "reward": 200
+      },
+      {
+        "stat": "M",
+        "target": 2,
+        "reward": 300
+      }
+    ],
+    "bonus": 100,
+    "prerequisite": "akari1"
+  },
+  "akari3": {
+    "title": "朗読会の本番",
+    "description": "朗読会の本番に向けてアカリと最後の仕上げをする。",
+    "character_id": "akari",
+    "days": 5,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 80,
+        "reward": 300
+      },
+      {
+        "stat": "M",
+        "target": 3,
+        "reward": 450
+      }
+    ],
+    "bonus": 150,
+    "prerequisite": "akari2"
+  },
+  "rei1": {
+    "title": "夜景の下見",
+    "description": "夜景の下見に向けてレイと信頼を築く。",
+    "character_id": "rei",
+    "days": 3,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 30,
+        "reward": 100
+      },
+      {
+        "stat": "M",
+        "target": 1,
+        "reward": 150
+      }
+    ],
+    "bonus": 50,
+    "prerequisite": null
+  },
+  "rei2": {
+    "title": "撮影の練習",
+    "description": "撮影の練習に向けてレイと息を合わせる。",
+    "character_id": "rei",
+    "days": 4,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 50,
+        "reward": 200
+      },
+      {
+        "stat": "M",
+        "target": 2,
+        "reward": 300
+      }
+    ],
+    "bonus": 100,
+    "prerequisite": "rei1"
+  },
+  "rei3": {
+    "title": "個展の準備",
+    "description": "個展の準備に向けてレイと最後の仕上げをする。",
+    "character_id": "rei",
+    "days": 5,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 70,
+        "reward": 300
+      },
+      {
+        "stat": "M",
+        "target": 3,
+        "reward": 450
+      }
+    ],
+    "bonus": 150,
+    "prerequisite": "rei2"
+  },
+  "mio1": {
+    "title": "音合わせ",
+    "description": "音合わせに向けてミオと信頼を築く。",
+    "character_id": "mio",
+    "days": 3,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 35,
+        "reward": 100
+      },
+      {
+        "stat": "M",
+        "target": 1,
+        "reward": 150
+      }
+    ],
+    "bonus": 50,
+    "prerequisite": null
+  },
+  "mio2": {
+    "title": "舞台稽古",
+    "description": "舞台稽古に向けてミオと息を合わせる。",
+    "character_id": "mio",
+    "days": 4,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 55,
+        "reward": 200
+      },
+      {
+        "stat": "M",
+        "target": 2,
+        "reward": 300
+      }
+    ],
+    "bonus": 100,
+    "prerequisite": "mio1"
+  },
+  "mio3": {
+    "title": "開演の夜",
+    "description": "開演の夜に向けてミオと最後の仕上げをする。",
+    "character_id": "mio",
+    "days": 5,
+    "goals": [
+      {
+        "stat": "affection",
+        "target": 75,
+        "reward": 300
+      },
+      {
+        "stat": "M",
+        "target": 3,
+        "reward": 450
+      }
+    ],
+    "bonus": 150,
+    "prerequisite": "mio2"
+  }
+}
