@@ -1,9 +1,28 @@
 from dataclasses import fields, replace
+from pathlib import Path
 from types import MappingProxyType
 
 import pytest
 
 from city_of_night import game
+
+
+def test_load_characters_by_filename(tmp_path: Path):
+    directory = tmp_path / "characters"
+    directory.mkdir()
+    (tmp_path / "requests.json").write_text("{}", encoding="utf8")
+    for key, name in [("sora", "ソラ"), ("umi", "ウミ")]:
+        (directory / f"{key}.json").write_text(
+            f'{{"profile": {{"name": "{name}", "age": 25, "job": "画家", "intro": ""}},'
+            '"affection": 10, "experience": {"M": 0}, "max_stamina": 80}',
+            encoding="utf8",
+        )
+
+    people = game.load_definitions(tmp_path).characters
+    assert {key: person.profile.name for key, person in people.items()} == {
+        "sora": "ソラ",
+        "umi": "ウミ",
+    }
 
 
 def test_request_chains():

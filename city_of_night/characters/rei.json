@@ -1,0 +1,17 @@
+{
+  "profile": {
+    "name": "レイ",
+    "age": 28,
+    "job": "写真家",
+    "intro": "夜の街を撮り歩く。"
+  },
+  "affection": 20,
+  "experience": {
+    "B": 0,
+    "C": 0,
+    "V": 0,
+    "A": 0,
+    "M": 10
+  },
+  "max_stamina": 110
+}

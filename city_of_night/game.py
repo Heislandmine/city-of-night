@@ -48,7 +48,11 @@ class Definitions:
 
 
 def load_definitions(directory: Path = Path(__file__).parent) -> Definitions:
-    characters = json.loads((directory / "characters.json").read_text(encoding="utf8"))
+    characters = {
+        path.stem: json.loads(path.read_text(encoding="utf8"))
+        for path in sorted((directory / "characters").iterdir())
+        if path.is_file() and path.suffix == ".json"
+    }
     requests = json.loads((directory / "requests.json").read_text(encoding="utf8"))
     return Definitions(
         MappingProxyType(
