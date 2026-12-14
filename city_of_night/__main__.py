@@ -1,4 +1,5 @@
 import sys
+from argparse import ArgumentParser
 from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -118,8 +119,8 @@ def _show_details(details: TurnDetails) -> None:
     print(f"好感度 直接 {_number(details.affection)}  間接 0")
 
 
-def main() -> None:
-    session = start_session(SAVE_PATH)
+def _run_cli(initial_session: Session) -> None:
+    session: Session | None = initial_session
     debug = False
     print("コマンド名を入力してください。「デバッグ」で詳細表示を切り替えます。")
     _show_session(session)
@@ -158,6 +159,20 @@ def main() -> None:
         if debug:
             _show_details(response.details)
         _show_session(session)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = ArgumentParser(prog="city_of_night")
+    parser.add_argument("--cli", action="store_true", help="開発用CLIで起動する")
+    args = parser.parse_args(argv)
+    session = start_session(SAVE_PATH)
+    if args.cli:
+        _run_cli(session)
+        return
+
+    from .tui import CityOfNight
+
+    CityOfNight(session).run()
 
 
 if __name__ == "__main__":
