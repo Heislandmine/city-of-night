@@ -20,6 +20,40 @@ class SessionResults:
     )
 
 
+@dataclass(frozen=True)
+class ActionRecord:
+    name: str
+    command_id: str
+    success: bool
+
+
+@dataclass(frozen=True)
+class TurnDetails:
+    power: float | None
+    rejection: float | None
+    base_m: float
+    mood_multiplier: float
+    ability_multiplier: float
+    direct_mood: float
+    indirect_mood: float
+    affection: float
+
+
+@dataclass(frozen=True)
+class Response:
+    action: ActionRecord
+    line: str
+    details: TurnDetails
+
+
+@dataclass(frozen=True)
+class _Effect:
+    mood: float = 0
+    affection: float = 0
+    pleasure_m: float = 0
+    rejection: float | None = None
+
+
 @dataclass
 class Session:
     character: Character
@@ -29,8 +63,65 @@ class Session:
     pleasure: dict[str, float] = field(
         default_factory=lambda: dict.fromkeys("BCVAM", 0.0)
     )
-    history: tuple[object, ...] = ()
+    history: tuple[ActionRecord, ...] = ()
     results: SessionResults = field(default_factory=SessionResults)
+
+    def play_turn(self, command: str) -> Response:
+        if command not in self.commands:
+            raise ValueError(f"未対応のコマンドです。{command}")
+        if command == "会話":
+            action = ActionRecord(command, "talk", True)
+        else:
+            action = ActionRecord(
+                command, "kiss", self.mood >= 50 and self.character.affection >= 30
+            )
+
+        response = self._respond(action)
+        self.history += (action,)
+        return response
+
+    def _respond(self, action: ActionRecord) -> Response:
+        kiss = action.command_id == "kiss"
+        power = self.mood if kiss else None
+        base_m = 0.05 if kiss else 0
+        ability = 1 + self.character.ability_levels["M"] * 0.1
+        multiplier = 1.0
+        if not action.success:
+            effect = _Effect()
+        else:
+            rejection = max(0, 50 * 1.2 - self.mood) if kiss else 0
+            multiplier = max(0, 1 + (self.mood - 50 - rejection) / 100)
+            effect = _Effect(
+                mood=10 if kiss else 40,
+                affection=10 if kiss else 5,
+                pleasure_m=base_m * multiplier * ability,
+                rejection=rejection,
+            )
+
+        indirect = effect.pleasure_m * 20 - (effect.rejection or 0)
+        self.mood = min(100, max(0, self.mood + effect.mood + indirect))
+        self.lubrication = min(1, self.lubrication + effect.pleasure_m * 0.5)
+        self.pleasure["M"] = (self.pleasure["M"] + effect.pleasure_m) % 1
+        self.results.affection_change += effect.affection
+        self.results.gained_experience["M"] += effect.pleasure_m * 100
+
+        if not kiss:
+            line = "「ふふっ、そうなんだ」"
+        elif action.success:
+            line = "「……ちょっと照れるね」"
+        else:
+            line = "「……まだ、そういう気分じゃないの」"
+        details = TurnDetails(
+            power,
+            effect.rejection,
+            base_m,
+            multiplier,
+            ability,
+            effect.mood,
+            indirect,
+            effect.affection,
+        )
+        return Response(action, line, details)
 
 
 def start_session() -> Session:

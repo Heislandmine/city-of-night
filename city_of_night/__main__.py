@@ -1,29 +1,96 @@
+import sys
 from collections.abc import Mapping
+from decimal import ROUND_HALF_UP, Decimal
 
-from . import start_session
+from . import ActionRecord, Session, TurnDetails, start_session
 
 
-def _by_part(values: Mapping[str, float], prefix: str = "") -> str:
-    return "  ".join(f"{part} {prefix}{value:g}" for part, value in values.items())
+def _action_label(action: ActionRecord) -> str:
+    return f"{action.name} {'成功' if action.success else '失敗'}"
+
+
+def _number(value: float, places: int = 2) -> str:
+    rounded = Decimal(str(value)).quantize(
+        Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP
+    )
+    return format(rounded, "f").rstrip("0").rstrip(".") if rounded else "0"
+
+
+def _by_part(values: Mapping[str, float], prefix: str = "", places: int = 2) -> str:
+    return "  ".join(
+        f"{part} {prefix}{_number(value, places)}" for part, value in values.items()
+    )
+
+
+def _show_session(session: Session) -> None:
+    character = session.character
+    print(f"{character.name}  {len(session.history) + 1}ターン目")
+    print("\n【永続状態】")
+    print("好感度", _number(character.affection))
+    print("経験 ", _by_part(character.experience))
+    print("アビリティ ", _by_part(character.ability_levels, "Lv."))
+    print("\n【セッション状態】")
+    print(f"ムード {_number(session.mood)}  潤滑 {_number(session.lubrication, 4)}")
+    print("累積快感 ", _by_part(session.pleasure, places=4))
+    print("行動履歴", " → ".join(map(_action_label, session.history)) or "なし")
+    print("\n【セッション成果】")
+    change = session.results.affection_change
+    print("好感度増減量", ("+" if change > 0 else "") + _number(change))
+    print("獲得経験 ", _by_part(session.results.gained_experience))
+    print("\n【コマンド】")
+    print("  ".join(session.commands))
+
+
+def _show_details(details: TurnDetails) -> None:
+    print("【判定と効果】")
+    if details.power is None:
+        print("成功条件 常に成功  コマンド実行力・実行難度 なし")
+    else:
+        print("成功条件 ムード50以上かつ好感度30以上")
+        print(f"コマンド実行力 {_number(details.power)}  実行難度 50")
+    print(
+        "拒絶感",
+        "発生なし" if details.rejection is None else _number(details.rejection),
+    )
+    print("基本効果量  B 0  C 0  V 0  A 0  M", _number(details.base_m, 4))
+    if details.rejection is None:
+        print("快感・経験補正 適用なし")
+    else:
+        print(
+            "快感補正  ムード・拒絶感",
+            _number(details.mood_multiplier, 4),
+            " 潤滑 1  Mアビリティ",
+            _number(details.ability_multiplier),
+            " 素質 1",
+        )
+        print("経験補正  アビリティ 1  素質 1")
+    print(
+        f"ムード 直接 {_number(details.direct_mood)}  間接 {_number(details.indirect_mood)}"
+    )
+    print(f"好感度 直接 {_number(details.affection)}  間接 0")
 
 
 def main() -> None:
     session = start_session()
-    character = session.character
-    print(f"{character.name}  {len(session.history) + 1}ターン目")
-    print("\n【永続状態】")
-    print(f"好感度 {character.affection:g}")
-    print("経験 ", _by_part(character.experience))
-    print("アビリティ ", _by_part(character.ability_levels, "Lv."))
-    print("\n【セッション状態】")
-    print(f"ムード {session.mood:g}  潤滑 {session.lubrication:g}")
-    print("累積快感 ", _by_part(session.pleasure))
-    print("行動履歴", session.history or "なし")
-    print("\n【セッション成果】")
-    print(f"好感度増減量 {session.results.affection_change:g}")
-    print("獲得経験 ", _by_part(session.results.gained_experience))
-    print("\n【コマンド】")
-    print("  ".join(session.commands))
+    debug = False
+    print("コマンド名を入力してください。「デバッグ」で詳細表示を切り替えます。")
+    _show_session(session)
+    for line in sys.stdin:
+        command = line.strip()
+        if command == "デバッグ":
+            debug = not debug
+            print("デバッグ表示", "オン" if debug else "オフ")
+            continue
+        try:
+            response = session.play_turn(command)
+        except ValueError as error:
+            print(error, "もう一度入力してください。")
+            continue
+        print(_action_label(response.action))
+        print(response.line)
+        if debug:
+            _show_details(response.details)
+        _show_session(session)
 
 
 if __name__ == "__main__":
