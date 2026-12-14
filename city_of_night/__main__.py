@@ -1,6 +1,6 @@
 import sys
+from argparse import ArgumentParser
 from collections.abc import Mapping
-from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from . import (
@@ -11,19 +11,13 @@ from . import (
     kiss_condition,
     start_session,
 )
+from .formatting import number as _number
 
 SAVE_PATH = Path("save.json")
 
 
 def _action_label(action: ActionRecord) -> str:
     return f"{action.name} {'成功' if action.success else '失敗'}"
-
-
-def _number(value: float, places: int = 2) -> str:
-    rounded = Decimal(str(value)).quantize(
-        Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP
-    )
-    return format(rounded, "f").rstrip("0").rstrip(".") if rounded else "0"
 
 
 def _by_part(values: Mapping[str, float], prefix: str = "", places: int = 2) -> str:
@@ -118,8 +112,8 @@ def _show_details(details: TurnDetails) -> None:
     print(f"好感度 直接 {_number(details.affection)}  間接 0")
 
 
-def main() -> None:
-    session = start_session(SAVE_PATH)
+def _run_cli(initial_session: Session) -> None:
+    session: Session | None = initial_session
     debug = False
     print("コマンド名を入力してください。「デバッグ」で詳細表示を切り替えます。")
     _show_session(session)
@@ -158,6 +152,19 @@ def main() -> None:
         if debug:
             _show_details(response.details)
         _show_session(session)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = ArgumentParser(prog="city_of_night")
+    parser.add_argument("--cli", action="store_true", help="開発用CLIで起動する")
+    args = parser.parse_args(argv)
+    if args.cli:
+        _run_cli(start_session(SAVE_PATH))
+        return
+
+    from .tui import CityOfNight
+
+    CityOfNight(SAVE_PATH).run()
 
 
 if __name__ == "__main__":

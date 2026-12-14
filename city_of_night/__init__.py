@@ -87,6 +87,7 @@ class TurnDetails:
     indirect_mood: float
     affection: float
     kiss_condition: KissCondition | None = None
+    pleasure_m: float = 0
 
 
 @dataclass(frozen=True)
@@ -348,12 +349,13 @@ class Session:
             indirect,
             effect.affection,
             condition,
+            effect.pleasure_m,
         )
         return Response(action, line, details)
 
 
-def start_session(save_path: Path | None = None) -> Session:
-    if save_path is not None and save_path.exists():
+def start_session(save_path: Path | None = None, *, new_game: bool = False) -> Session:
+    if not new_game and save_path is not None and save_path.exists():
         data = json.loads(save_path.read_text(encoding="utf-8"))
         return Session(
             save_path=save_path,

@@ -16,7 +16,7 @@ def isolated_save(tmp_path, monkeypatch):
 
 def test_起動すると初期状態とコマンド名だけの選択肢が表示される():
     result = subprocess.run(
-        [sys.executable, "-X", "utf8", "-m", "city_of_night"],
+        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"],
         stdin=subprocess.DEVNULL,
         check=False,
         capture_output=True,
@@ -24,6 +24,7 @@ def test_起動すると初期状態とコマンド名だけの選択肢が表�
         timeout=10,
     )
     assert result.returncode == 0, result.stderr
+    assert not Path("save.json").exists()
     output = result.stdout
     assert "アカリ" in output
     assert "1ターン目" in output
@@ -45,7 +46,7 @@ def test_起動すると初期状態とコマンド名だけの選択肢が表�
 
 def run_cli(commands: str) -> str:
     return subprocess.run(
-        [sys.executable, "-X", "utf8", "-m", "city_of_night"],
+        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"],
         input=commands,
         check=True,
         capture_output=True,
@@ -195,7 +196,7 @@ def test_保存先の置換に失敗したら終了結果を表示しない(monk
     monkeypatch.setattr("os.replace", interrupt)
     monkeypatch.setattr(sys, "stdin", StringIO("会話\n" + "キス\n" * 5 + "終了\n"))
     with pytest.raises(PermissionError, match="置換失敗"):
-        main()
+        main(["--cli"])
     output = capsys.readouterr().out
     assert "【終了結果】" not in output
     assert "【操作】再開始" not in output

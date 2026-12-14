@@ -1,0 +1,217 @@
+from pathlib import Path
+from typing import ClassVar
+
+from textual.app import App, ComposeResult
+from textual.binding import Binding, BindingType
+from textual.containers import Horizontal
+from textual.screen import ModalScreen, Screen
+from textual.widgets import Button, Footer, Label, Log
+
+from . import Session, start_session
+from .formatting import number, signed
+
+
+class ConfirmOverwrite(ModalScreen[bool]):
+    def compose(self) -> ComposeResult:
+        yield Label("セッション終了時に保存データを上書きします。")
+        yield Button("取消", id="cancel")
+        yield Button("はじめから", id="confirm")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id == "confirm")
+
+
+class SessionScreen(Screen):
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("pageup", "previous_page", priority=True),
+        Binding("pagedown", "next_page", priority=True),
+        Binding("end", "latest", priority=True),
+        Binding("up", "move(-1)", priority=True),
+        Binding("down", "move(1)", priority=True),
+        Binding("enter", "play", priority=True),
+        Binding("left,shift+tab", "tab(-1)", priority=True),
+        Binding("right,tab", "tab(1)", priority=True),
+        *(Binding(str(i + 1), f"play({i})", priority=True) for i in range(9)),
+    ]
+    AUTO_FOCUS = None
+    tabs = ("基本", "装着", "環境", "その他")
+
+    @property
+    def commands(self) -> tuple[str, ...]:
+        if self.tab_index == 0:
+            return self.session.commands
+        if self.tab_index == 3:
+            return ()
+        endings = ("装着", "解除") if self.tab_index == 1 else ("オン", "オフ")
+        return tuple(name for name in self.session.switches if name.endswith(endings))
+
+    def action_tab(self, step: int) -> None:
+        self.tab_index = (self.tab_index + step) % len(self.tabs)
+        self.selected = 0
+        for i, button in enumerate(self.query("#tabs Button").results(Button)):
+            button.variant = "primary" if i == self.tab_index else "default"
+        self.update_choices()
+
+    def update_choices(self) -> None:
+        commands = self.commands
+        self.query_one("#empty").display = not commands
+        for i, button in enumerate(self.query("#actions Button").results(Button)):
+            button.display = i < len(commands)
+            if button.display:
+                button.label = f"{i + 1} {commands[i]}"
+                button.variant = "success" if i == self.selected else "default"
+        self.set_focus(None)
+
+    def action_previous_page(self) -> None:
+        self.query_one(Log).scroll_page_up(animate=False)
+
+    def action_next_page(self) -> None:
+        self.query_one(Log).scroll_page_down(animate=False)
+
+    def action_latest(self) -> None:
+        self.query_one(Log).scroll_end(animate=False)
+
+    def action_move(self, step: int) -> None:
+        if self.commands:
+            self.selected = (self.selected + step) % len(self.commands)
+            self.update_choices()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        kind, index = str(event.button.id).split("-")
+        if kind == "tab":
+            self.action_tab(int(index) - self.tab_index)
+        else:
+            self.action_play(int(index))
+
+    def action_play(self, index: int | None = None) -> None:
+        if index is None:
+            index = self.selected
+        if index >= len(self.commands):
+            return
+        self.selected = index
+        session = self.session
+        mood = session.mood
+        lubrication = session.lubrication
+        experience = session.results.gained_experience["M"]
+        items_before = session.equipped
+        environment_before = session.environment.copy()
+        response = session.play_turn(self.commands[index])
+        turn = f"{len(session.history)}ターン目"
+        log = self.query_one(Log)
+        for auto in response.automatic:
+            delta = auto.mood_after - mood
+            log.write_lines(
+                [
+                    f"{turn}  【自動】{auto.name}",
+                    auto.line,
+                    f"ムード {signed(delta)}" if delta else "変化なし",
+                ]
+            )
+            mood = auto.mood_after
+        outcome = "成功" if response.action.success else "失敗"
+        changes = []
+        if session.mood != mood:
+            changes.append(f"ムード {signed(session.mood - mood)}")
+        if response.details.affection:
+            changes.append(f"好感度 {signed(response.details.affection)}")
+        if session.lubrication != lubrication:
+            changes.append(f"潤滑 {signed(session.lubrication - lubrication, 4)}")
+        items = "・".join(session.equipped) or "なし"
+        environment = "・".join(sorted(session.environment)) or "なし"
+        if items_before != session.equipped:
+            changes.append(f"装着 {items}")
+        if environment_before != session.environment:
+            changes.append(f"環境 {environment}")
+        log.write_lines(
+            [
+                f"{turn}  {response.action.name} {outcome}",
+                response.line,
+                "  ".join(changes) or "変化なし",
+            ]
+        )
+        gained = session.results.gained_experience["M"] - experience
+        if gained:
+            log.write_line(
+                f"M快感 {signed(response.details.pleasure_m, 4)}  M経験 {signed(gained)}"
+            )
+        self.query_one("#status", Label).update(self.status_text())
+        self.query_one("#active", Label).update(f"装着 {items}    環境 {environment}")
+        self.update_choices()
+
+    def status_text(self) -> str:
+        session = self.session
+        return f"{len(session.history) + 1}ターン目  ムード {number(session.mood)}  潤滑 {number(session.lubrication, 4)}"
+
+    def __init__(self, session: Session):
+        super().__init__()
+        self.session = session
+        self.tab_index = 0
+        self.selected = 0
+
+    def compose(self) -> ComposeResult:
+        character = self.session.character
+        yield Label(f"{character.name}  好感度 {number(character.affection)}")
+        yield Label(self.status_text(), id="status")
+        yield Label("装着 なし    環境 なし", id="active")
+        with Horizontal(id="tabs"):
+            for index, title in enumerate(self.tabs):
+                yield Button(
+                    title,
+                    id=f"tab-{index}",
+                    variant="primary" if index == 0 else "default",
+                )
+        with Horizontal(id="actions"):
+            for index, name in enumerate(self.session.commands):
+                yield Button(
+                    f"{index + 1} {name}",
+                    id=f"action-{index}",
+                    variant="success" if index == 0 else "default",
+                )
+            empty = Label("該当コマンドなし", id="empty")
+            empty.display = False
+            yield empty
+        yield Log()
+        yield Label("← → / Tab / Shift+Tab タブ   ↑ ↓ 選択   Enter 決定   1〜9 実行")
+        yield Label("PageUp / PageDown 履歴   End 最新   クリック 選択・実行   Q 終了")
+
+
+class CityOfNight(App[None]):
+    BINDINGS: ClassVar[list[BindingType]] = [("q", "quit", "終了")]
+    CSS = """
+    Screen { align: center middle; }
+    SessionScreen { align: left top; padding: 1 0; }
+    SessionScreen > * { margin: 0 2; }
+    SessionScreen Horizontal { height: 3; }
+    SessionScreen Button { width: 1fr; min-width: 0; }
+    Label { text-style: bold; color: $accent; }
+    """
+
+    def __init__(self, save_path: Path) -> None:
+        super().__init__()
+        self.save_path = save_path
+
+    def compose(self) -> ComposeResult:
+        yield Label("City of Night")
+        yield Button("続きから", id="resume", disabled=not self.save_path.is_file())
+        yield Button("はじめから", id="new")
+        yield Button("ゲーム終了", id="quit")
+        yield Footer()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "new":
+            if self.save_path.exists():
+                self.push_screen(ConfirmOverwrite(), self._start_new)
+            else:
+                self._start_new(True)
+        elif event.button.id == "resume":
+            self.push_screen(SessionScreen(start_session(self.save_path)))
+        elif event.button.id == "quit":
+            self.exit()
+
+    def _start_new(self, confirmed: bool | None) -> None:
+        if confirmed:
+            self.push_screen(
+                SessionScreen(start_session(self.save_path, new_game=True))
+            )
