@@ -3,7 +3,7 @@ import sys
 
 import pytest
 from textual.app import App
-from textual.widgets import Button, Static
+from textual.widgets import Button, Log, Static
 
 from city_of_night import start_session
 from city_of_night.__main__ import main
@@ -77,7 +77,7 @@ def test_続きからで保存値を表示(tmp_path):
 
 
 def labels(app):
-    return [str(w.content) for w in app.screen.query(Static) if w.visible]
+    return [str(w.content) for w in app.screen.query(Static) if w.visible and w.display]
 
 
 def test_保存なしで新規開始(tmp_path):
@@ -144,3 +144,154 @@ def test_引数なしで起動すると保存せずタイトルを表示する(
         assert save.read_bytes() == original
     else:
         assert not save.exists()
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+def test_操作画面の初期表示(tmp_path, size):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("enter")
+            text = "\n".join(labels(app))
+            for part in (
+                "アカリ  好感度 30",
+                "1ターン目",
+                "ムード 20",
+                "潤滑 0",
+                "装着 なし",
+                "環境 なし",
+                "PageUp",
+                "Enter",
+            ):
+                assert part in text
+            assert [str(b.label) for b in app.screen.query(Button) if b.display] == [
+                "基本",
+                "装着",
+                "環境",
+                "その他",
+                "1 会話",
+                "2 キス",
+            ]
+            for widget in app.screen.query("Static, Button"):
+                if widget.display:
+                    assert app.screen.region.contains_region(widget.region)
+
+    asyncio.run(check())
+
+
+def test_矢印と決定で成否と口上と変化を順に表示(tmp_path):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "down", "enter", "up", "enter")
+            assert "3ターン目  ムード 60  潤滑 0" in labels(app)
+            assert "アカリ  好感度 30" in labels(app)
+            assert list(app.screen.query_one(Log).lines) == [
+                "1ターン目  キス 失敗",
+                "「……まだ、そういう気分じゃないの」",
+                "変化なし",
+                "2ターン目  会話 成功",
+                "「ふふっ、そうなんだ」",
+                "ムード +40  好感度 +5",
+            ]
+
+    asyncio.run(check())
+
+
+def test_タブを切り替えて装着と環境を操作(tmp_path):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.press("enter", "left", "enter", "1")
+            assert "該当コマンドなし" in labels(app)
+            await pilot.press("shift+tab", "1", "9")
+            assert "装着 なし    環境 照明" in labels(app)
+            await pilot.click("#tab-1")
+            await pilot.click("#action-0")
+            assert "装着 香水    環境 照明" in labels(app)
+            await pilot.press("tab", "1", "right", "right")
+            assert "装着 香水    環境 なし" in labels(app)
+            assert "4ターン目  ムード 40  潤滑 0" in labels(app)
+            assert str(app.screen.query_one("#action-0", Button).label) == "1 会話"
+
+    asyncio.run(check())
+
+
+def test_自動実行と選択行動の変化を区別する(tmp_path):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "tab", "1", "shift+tab", "1")
+            assert list(app.screen.query_one(Log).lines) == [
+                "1ターン目  香水装着 成功",
+                "「香水をつけたよ」",
+                "装着 香水",
+                "2ターン目  【自動】香水",
+                "「いい香りだね」",
+                "ムード +10",
+                "2ターン目  会話 成功",
+                "「ふふっ、そうなんだ」",
+                "ムード +40  好感度 +5",
+            ]
+
+    asyncio.run(check())
+
+
+def test_キス成功時の変化(tmp_path):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.press("enter", "1", "2")
+            log = app.screen.query_one(Log)
+            assert list(log.lines[-2:]) == [
+                "ムード +11.1  好感度 +10  潤滑 +0.0275",
+                "M快感 +0.055  M経験 +5.5",
+            ]
+            assert log.max_scroll_x == 0
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+def test_行動ログだけを読み返す(tmp_path, size):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("enter", *(["1"] * 16))
+            log = app.screen.query_one(Log)
+            assert log.scroll_y == log.max_scroll_y > 0
+            status = app.screen.query_one("#status", Static)
+            position = status.region
+            await pilot.press("pageup")
+            assert log.scroll_y < log.max_scroll_y
+            assert status.region == position
+            await pilot.press("pagedown")
+            assert log.scroll_y == log.max_scroll_y
+            await pilot.click(log, offset=(log.size.width - 1, 1))
+            await pilot.pause()
+            assert log.scroll_y < log.max_scroll_y
+            await pilot.press("end")
+            assert log.scroll_y == log.max_scroll_y
+            assert "17ターン目" in str(status.content)
+
+    asyncio.run(check())
+
+
+def test_固定欄はムードを小数第2位まで潤滑を第4位まで表示(tmp_path):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "1", "2", "2")
+            assert "4ターン目  ムード 82.31  潤滑 0.0578" in labels(app)
+
+    asyncio.run(check())
+
+
+def test_累積快感の繰り越し時も行動で得た快感を表示(tmp_path):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "1", *(["2"] * 14))
+            assert app.screen.query_one(Log).lines[-1] == "M快感 +0.075  M経験 +7.5"
+
+    asyncio.run(check())

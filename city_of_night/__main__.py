@@ -1,7 +1,6 @@
 import sys
 from argparse import ArgumentParser
 from collections.abc import Mapping
-from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from . import (
@@ -12,19 +11,13 @@ from . import (
     kiss_condition,
     start_session,
 )
+from .formatting import number as _number
 
 SAVE_PATH = Path("save.json")
 
 
 def _action_label(action: ActionRecord) -> str:
     return f"{action.name} {'成功' if action.success else '失敗'}"
-
-
-def _number(value: float, places: int = 2) -> str:
-    rounded = Decimal(str(value)).quantize(
-        Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP
-    )
-    return format(rounded, "f").rstrip("0").rstrip(".") if rounded else "0"
 
 
 def _by_part(values: Mapping[str, float], prefix: str = "", places: int = 2) -> str:

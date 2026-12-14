@@ -87,6 +87,7 @@ class TurnDetails:
     indirect_mood: float
     affection: float
     kiss_condition: KissCondition | None = None
+    pleasure_m: float = 0
 
 
 @dataclass(frozen=True)
@@ -348,6 +349,7 @@ class Session:
             indirect,
             effect.affection,
             condition,
+            effect.pleasure_m,
         )
         return Response(action, line, details)
 
