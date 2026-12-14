@@ -113,6 +113,38 @@ def test_Mのアビリティは快感だけに作用し潤滑には左右され�
     assert session.results.gained_experience["M"] == pytest.approx(7.15)
 
 
+@pytest.mark.parametrize(
+    ("gain", "level", "pleasure", "experience"),
+    [
+        (9, 0, 0.055, 5.5),
+        (10, 1, 0.0605, 6.05),
+        (50, 2, 0.066, 6.6),
+        (100, 3, 0.0715, 7.15),
+    ],
+)
+def test_累積M経験で成長した次回のキスに補正がかかる(
+    tmp_path, gain, level, pleasure, experience
+):
+    path = tmp_path / "save.json"
+    first = start_session(path)
+    first.play_turn("会話")
+    first.results.gained_experience["M"] = 20
+    first.finish()
+
+    second = start_session(path)
+    second.play_turn("会話")
+    second.results.gained_experience["M"] = gain
+    second.finish()
+
+    session = start_session(path)
+    assert session.character.experience["M"] == 20 + gain
+    assert session.character.ability_levels["M"] == level
+    session.play_turn("会話")
+    session.play_turn("キス")
+    assert session.pleasure["M"] == pytest.approx(pleasure)
+    assert session.results.gained_experience["M"] == pytest.approx(experience)
+
+
 def test_連続成功でムードと潤滑は上限を守り快感の超過分だけ持ち越す():
     session = start_session()
     session.mood = 100
