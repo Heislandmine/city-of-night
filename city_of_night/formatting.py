@@ -1,7 +1,7 @@
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from decimal import ROUND_HALF_UP, Decimal
 
-from . import TurnDetails
+from . import Character, TurnDetails, kiss_condition
 
 
 def number(value: float, places: int = 2) -> str:
@@ -52,3 +52,29 @@ def detail_lines(details: TurnDetails) -> list[str]:
     )
     lines.append(f"好感度 直接 {number(details.affection)}  間接 0")
     return lines
+
+
+def _change(label: str, old: float, new: float, prefix: str = "") -> Iterator[str]:
+    if new == old:
+        return
+    sign = "+" if new > old else ""
+    yield (
+        f"{label}  {prefix}{number(old)}  {sign}{number(new - old)}  {prefix}{number(new)}"
+    )
+
+
+def result_lines(before: Character, after: Character) -> Iterator[str]:
+    yield ("【終了結果】")
+    yield ("変更なし" if before == after else "項目  開始時  増減  確定後")
+    yield from _change("好感度", before.affection, after.affection)
+    for part, value in before.experience.items():
+        yield from _change(f"{part}経験", value, after.experience[part])
+    yield from _change(
+        "Mアビリティ", before.ability_levels["M"], after.ability_levels["M"], "Lv."
+    )
+    old_condition = kiss_condition(before.affection)
+    new_condition = kiss_condition(after.affection)
+    if old_condition is not None and new_condition is not None:
+        yield from _change(
+            "キスの必要ムード", old_condition.difficulty, new_condition.difficulty
+        )
