@@ -1,0 +1,53 @@
+{
+  "akari": {
+    "profile": {
+      "name": "アカリ",
+      "age": 24,
+      "job": "書店員",
+      "intro": "休日は朗読会に通う。"
+    },
+    "affection": 30,
+    "experience": {
+      "B": 0,
+      "C": 0,
+      "V": 0,
+      "A": 0,
+      "M": 0
+    },
+    "max_stamina": 100
+  },
+  "rei": {
+    "profile": {
+      "name": "レイ",
+      "age": 28,
+      "job": "写真家",
+      "intro": "夜の街を撮り歩く。"
+    },
+    "affection": 20,
+    "experience": {
+      "B": 0,
+      "C": 0,
+      "V": 0,
+      "A": 0,
+      "M": 10
+    },
+    "max_stamina": 110
+  },
+  "mio": {
+    "profile": {
+      "name": "ミオ",
+      "age": 26,
+      "job": "ピアニスト",
+      "intro": "小さな劇場で演奏している。"
+    },
+    "affection": 25,
+    "experience": {
+      "B": 0,
+      "C": 0,
+      "V": 0,
+      "A": 0,
+      "M": 5
+    },
+    "max_stamina": 90
+  }
+}
