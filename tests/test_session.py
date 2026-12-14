@@ -197,3 +197,91 @@ def test_終了済みのセッションでは続行も再確定もできない()
         session.play_turn("会話")
     with pytest.raises(ValueError):
         session.finish()
+
+
+def test_香水は装着の次ターンから発動し取り外したターンまで有効():
+    session = start_session()
+    equip = session.play_turn("香水装着")
+    assert equip.automatic == ()
+    assert session.mood == 20
+    remove = session.play_turn("香水解除")
+    assert [auto.command_id for auto in remove.automatic] == ["perfume"]
+    assert session.mood == 30
+    assert session.history == (equip.action, remove.action)
+    assert not session.play_turn("会話").automatic
+
+
+def test_同順位では再装着を末尾にした装着順のあとに環境をID順で処理する(tmp_path):
+    path = tmp_path / "save.json"
+    session = start_session(path)
+    for command in ("照明オン", "BGMオン", "香水装着", "アクセサリー装着"):
+        session.play_turn(command)
+    remove = session.play_turn("香水解除")
+    assert [a.command_id for a in remove.automatic] == [
+        "perfume",
+        "accessory",
+        "bgm",
+        "light",
+    ]
+    assert session.mood == 80
+    session.play_turn("香水装着")
+    assert session.equipped == ("アクセサリー", "香水")
+    off = session.play_turn("照明オフ")
+    assert [a.command_id for a in off.automatic] == [
+        "accessory",
+        "perfume",
+        "bgm",
+        "light",
+    ]
+    assert [a.command_id for a in session.play_turn("BGMオフ").automatic] == [
+        "accessory",
+        "perfume",
+        "bgm",
+    ]
+    session.play_turn("照明オン")
+    session.finish()
+    assert not start_session(path).play_turn("会話").automatic
+
+
+def test_優先度は装着順や環境のID順より優先する():
+    session = start_session()
+    for command in ("香水装着", "アクセサリー装着", "BGMオン", "照明オン"):
+        session.play_turn(command)
+    session.priorities.update(light=10, accessory=5, perfume=-1)
+    response = session.play_turn("会話")
+    assert [a.command_id for a in response.automatic] == [
+        "light",
+        "accessory",
+        "bgm",
+        "perfume",
+    ]
+
+
+def test_キスの成否と実行力は選択時に固定し効果だけ香水の後で算出する():
+    session = start_session()
+    equip = session.play_turn("香水装着")
+    session.mood = 40
+    failed = session.play_turn("キス")
+    assert not failed.action.success
+    assert failed.details.power == 40
+    assert session.mood == 50
+    assert session.results.gained_experience == ZERO_VALUES
+    passed = session.play_turn("キス")
+    assert passed.action.success
+    assert passed.details.power == 50
+    assert passed.details.rejection == 0
+    assert session.mood == pytest.approx(71.1)
+    assert session.results.gained_experience["M"] == pytest.approx(5.5)
+    assert session.history == (equip.action, failed.action, passed.action)
+
+
+def test_各自動応答は直前のムードを引き継いで上限を適用する():
+    session = start_session()
+    session.play_turn("香水装着")
+    session.play_turn("BGMオン")
+    session.mood = 88
+    response = session.play_turn("会話")
+    assert [(a.name, a.mood_after) for a in response.automatic] == [
+        ("香水", 98),
+        ("BGM", 100),
+    ]

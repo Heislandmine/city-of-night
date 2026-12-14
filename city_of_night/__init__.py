@@ -44,10 +44,39 @@ class TurnDetails:
 
 
 @dataclass(frozen=True)
+class AutomaticResponse:
+    name: str
+    command_id: str
+    line: str
+    mood_after: float
+
+
+@dataclass(frozen=True)
+class _AutomaticCommand:
+    name: str
+    command_id: str
+    line: str
+    mood: float
+
+
+_ITEMS = {
+    "香水": _AutomaticCommand("香水", "perfume", "「いい香りだね」", 10),
+    "アクセサリー": _AutomaticCommand(
+        "アクセサリー", "accessory", "「きらきらしてるね」", 5
+    ),
+}
+_ENVIRONMENT = (
+    _AutomaticCommand("照明", "light", "「落ち着く明るさだね」", 5),
+    _AutomaticCommand("BGM", "bgm", "「この曲、好きだな」", 5),
+)
+
+
+@dataclass(frozen=True)
 class Response:
     action: ActionRecord
     line: str
     details: TurnDetails
+    automatic: tuple[AutomaticResponse, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,6 +99,9 @@ class Session:
     history: tuple[ActionRecord, ...] = ()
     results: SessionResults = field(default_factory=SessionResults)
     save_path: Path | None = None
+    equipped: tuple[str, ...] = ()
+    environment: set[str] = field(default_factory=set)
+    priorities: dict[str, int] = field(default_factory=dict)
     _finished: bool = field(default=False, init=False)
 
     def _ensure_active(self) -> None:
@@ -115,24 +147,73 @@ class Session:
         self._finished = True
         return after
 
+    @property
+    def switches(self) -> dict[str, _AutomaticCommand]:
+        return {
+            item.name + ("解除" if item.name in self.equipped else "装着"): item
+            for item in _ITEMS.values()
+        } | {
+            source.name
+            + ("オフ" if source.name in self.environment else "オン"): source
+            for source in _ENVIRONMENT
+        }
+
     def play_turn(self, command: str) -> Response:
         self._ensure_active()
-        if command not in self.commands:
+        switch = self.switches.get(command)
+        power = None
+        if switch:
+            if switch in _ENVIRONMENT:
+                prefix = "disable_" if switch.name in self.environment else "enable_"
+            else:
+                prefix = "remove_" if switch.name in self.equipped else "equip_"
+            action = ActionRecord(command, prefix + switch.command_id, True)
+        elif command not in self.commands:
             raise ValueError(f"未対応のコマンドです。{command}")
-        if command == "会話":
+        elif command == "会話":
             action = ActionRecord(command, "talk", True)
         else:
+            power = self.mood
             action = ActionRecord(
-                command, "kiss", self.mood >= 50 and self.character.affection >= 30
+                command, "kiss", power >= 50 and self.character.affection >= 30
             )
 
-        response = self._respond(action)
+        automatic = tuple(self._execute_auto(item) for item in self._collect_auto())
+        if switch:
+            response = self._switch(action, switch)
+        else:
+            response = self._respond(action, power)
         self.history += (action,)
-        return response
+        return replace(response, automatic=automatic)
 
-    def _respond(self, action: ActionRecord) -> Response:
+    def _collect_auto(self) -> list[_AutomaticCommand]:
+        automatic = tuple(_ITEMS[name] for name in self.equipped) + tuple(
+            sorted(
+                (source for source in _ENVIRONMENT if source.name in self.environment),
+                key=lambda source: source.command_id,
+            )
+        )
+        # 安定ソートで同順位の装着順・環境のID順を保つ。
+        return sorted(automatic, key=lambda a: -self.priorities.get(a.command_id, 0))
+
+    def _execute_auto(self, item: _AutomaticCommand) -> AutomaticResponse:
+        self.mood = min(100, self.mood + item.mood)
+        return AutomaticResponse(item.name, item.command_id, item.line, self.mood)
+
+    def _switch(self, action: ActionRecord, switch: _AutomaticCommand) -> Response:
+        if switch in _ENVIRONMENT:
+            self.environment.symmetric_difference_update({switch.name})
+            line = f"「{action.name}にしたよ」"
+        elif switch.name in self.equipped:
+            self.equipped = tuple(name for name in self.equipped if name != switch.name)
+            line = f"「{switch.name}を外したよ」"
+        else:
+            self.equipped += (switch.name,)
+            line = f"「{switch.name}をつけたよ」"
+        return Response(action, line, TurnDetails(None, None, 0, 1, 1, 0, 0, 0))
+
+    def _respond(self, action: ActionRecord, power: float | None) -> Response:
         kiss = action.command_id == "kiss"
-        power = self.mood if kiss else None
         base_m = 0.05 if kiss else 0
         ability = 1 + self.character.ability_levels["M"] * 0.1
         multiplier = 1.0

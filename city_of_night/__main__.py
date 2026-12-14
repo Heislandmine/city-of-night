@@ -40,7 +40,8 @@ def _show_session(session: Session) -> None:
     change = session.results.affection_change
     print("好感度増減量", ("+" if change > 0 else "") + _number(change))
     print("獲得経験 ", _by_part(session.results.gained_experience))
-    print("\n【コマンド】")
+    print("\n【装着・環境】" + "  ".join(session.switches))
+    print("【コマンド】")
     print("  ".join(session.commands))
     if session.history:
         print("【操作】終了")
@@ -122,6 +123,11 @@ def main() -> None:
         except ValueError as error:
             print(error, "もう一度入力してください。")
             continue
+        for auto in response.automatic:
+            print(f"【自動】{auto.name}")
+            print(auto.line)
+            if debug:
+                print("ムード", _number(auto.mood_after))
         print(_action_label(response.action))
         print(response.line)
         if debug:
