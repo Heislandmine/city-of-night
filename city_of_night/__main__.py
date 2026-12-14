@@ -3,7 +3,14 @@ from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
-from . import ActionRecord, Character, Session, TurnDetails, start_session
+from . import (
+    ActionRecord,
+    Character,
+    Session,
+    TurnDetails,
+    kiss_condition,
+    start_session,
+)
 
 SAVE_PATH = Path("save.json")
 
@@ -47,20 +54,30 @@ def _show_session(session: Session) -> None:
         print("【操作】終了")
 
 
+def _show_change(label: str, old: float, new: float, prefix: str = "") -> None:
+    if new == old:
+        return
+    sign = "+" if new > old else ""
+    print(
+        f"{label}  {prefix}{_number(old)}  {sign}{_number(new - old)}  {prefix}{_number(new)}"
+    )
+
+
 def _show_result(before: Character, after: Character) -> None:
     print("【終了結果】")
     print("変更なし" if before == after else "項目  開始時  増減  確定後")
-    rows = [("好感度", before.affection, after.affection)]
-    rows.extend(
-        (f"{part}経験", value, after.experience[part])
-        for part, value in before.experience.items()
+    _show_change("好感度", before.affection, after.affection)
+    for part, value in before.experience.items():
+        _show_change(f"{part}経験", value, after.experience[part])
+    _show_change(
+        "Mアビリティ", before.ability_levels["M"], after.ability_levels["M"], "Lv."
     )
-    for label, old, new in rows:
-        if new != old:
-            sign = "+" if new > old else ""
-            print(
-                f"{label}  {_number(old)}  {sign}{_number(new - old)}  {_number(new)}"
-            )
+    old_condition = kiss_condition(before.affection)
+    new_condition = kiss_condition(after.affection)
+    if old_condition is not None and new_condition is not None:
+        _show_change(
+            "キスの必要ムード", old_condition.difficulty, new_condition.difficulty
+        )
     print("【操作】再開始  ゲーム終了")
 
 

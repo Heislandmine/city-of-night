@@ -133,7 +133,7 @@ class _Effect:
     rejection: float | None = None
 
 
-def _kiss_condition(affection: float) -> KissCondition | None:
+def kiss_condition(affection: float) -> KissCondition | None:
     for condition in _KISS_CONDITIONS:
         if affection >= condition.minimum_affection:
             return condition
@@ -265,7 +265,7 @@ class Session:
             action = ActionRecord(command, "talk", True)
         else:
             power = self.mood
-            condition = _kiss_condition(self.character.affection)
+            condition = kiss_condition(self.character.affection)
             action = ActionRecord(
                 command, "kiss", condition is not None and power >= condition.difficulty
             )
