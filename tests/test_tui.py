@@ -1,5 +1,8 @@
 import asyncio
+import os
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from textual.app import App
@@ -511,3 +514,91 @@ def test_保存失敗後に同じセッションで再試行(tmp_path):
             assert start_session(save).character.affection == 35
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    ("initial_size", "resized_size"),
+    [((120, 36), (80, 24)), ((80, 24), (120, 36))],
+)
+def test_リサイズ後も操作画面とセッションを維持する(
+    tmp_path, initial_size, resized_size
+):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=initial_size) as pilot:
+            await pilot.press("enter", "1", "2")
+            await pilot.resize_terminal(*resized_size)
+            assert app.size == resized_size
+            assert "3ターン目  ムード 71.1  潤滑 0.0275" in labels(app)
+            for widget in app.screen.query("Static, Button"):
+                if widget.display:
+                    assert app.screen.region.contains_region(widget.region)
+            assert app.screen.query_one(Log).max_scroll_x == 0
+            assert "「……ちょっと照れるね」" in app.screen.query_one(Log).lines
+            await pilot.click("#menu")
+            await pilot.click("#finish")
+            assert "好感度  30  +15  45" in labels(app)
+            await pilot.click("#next")
+            for attempt in range(2):
+                if attempt:
+                    await pilot.press("1", "escape")
+                    await pilot.click("#title")
+                    await pilot.click("#confirm")
+                    await pilot.click("#resume")
+                assert "アカリ  好感度 45" in labels(app)
+                assert "1ターン目  ムード 20  潤滑 0" in labels(app)
+                assert not app.screen.query_one(Log).lines
+                await pilot.press("s")
+                assert "経験  B 0  C 0  V 0  A 0  M 5.5" in labels(app)
+                assert "好感度増減量 0" in labels(app)
+                await pilot.press("escape")
+
+    asyncio.run(check())
+
+
+def run_cli_with_save(save, commands):
+    root = Path(__file__).resolve().parents[1]
+    return subprocess.run(
+        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"],
+        input=commands,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=10,
+        cwd=save.parent,
+        env=os.environ | {"PYTHONPATH": str(root)},
+    ).stdout
+
+
+def test_TUIで保存した永続状態をCLIが引き継ぐ(tmp_path):
+    save = tmp_path / "save.json"
+
+    async def play_and_save():
+        app = CityOfNight(save)
+        async with app.run_test() as pilot:
+            await pilot.press("enter", "1", "2", "escape")
+            await pilot.click("#finish")
+
+    asyncio.run(play_and_save())
+    output = run_cli_with_save(save, "")
+    assert "好感度 45" in output
+    assert "経験  B 0  C 0  V 0  A 0  M 5.5" in output
+    assert "1ターン目" in output
+    assert "ムード 20" in output
+    assert "行動履歴 なし" in output
+
+
+def test_CLIで保存した永続状態をTUIが引き継ぐ(tmp_path):
+    save = tmp_path / "save.json"
+    run_cli_with_save(save, "会話\n終了\nゲーム終了\n")
+
+    async def resume():
+        app = CityOfNight(save)
+        async with app.run_test() as pilot:
+            await pilot.press("enter")
+            assert "アカリ  好感度 35" in labels(app)
+            assert "1ターン目  ムード 20  潤滑 0" in labels(app)
+            await pilot.press("s")
+            assert "好感度増減量 0" in labels(app)
+
+    asyncio.run(resume())
