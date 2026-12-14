@@ -60,6 +60,15 @@ type AfterUpdate = Callable[[Character, EndState], Character]
 
 
 @dataclass(frozen=True)
+class KissCondition:
+    minimum_affection: int
+    difficulty: int
+
+
+_KISS_CONDITIONS = (KissCondition(80, 20), KissCondition(50, 35), KissCondition(30, 50))
+
+
+@dataclass(frozen=True)
 class TurnDetails:
     power: float | None
     rejection: float | None
@@ -69,6 +78,7 @@ class TurnDetails:
     direct_mood: float
     indirect_mood: float
     affection: float
+    kiss_condition: KissCondition | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +123,13 @@ class _Effect:
     affection: float = 0
     pleasure_m: float = 0
     rejection: float | None = None
+
+
+def _kiss_condition(affection: float) -> KissCondition | None:
+    for condition in _KISS_CONDITIONS:
+        if affection >= condition.minimum_affection:
+            return condition
+    return None
 
 
 @dataclass
@@ -218,6 +235,7 @@ class Session:
         self._ensure_active()
         switch = self.switches.get(command)
         power = None
+        condition = None
         if switch:
             if switch in _ENVIRONMENT:
                 prefix = "disable_" if switch.name in self.environment else "enable_"
@@ -230,15 +248,16 @@ class Session:
             action = ActionRecord(command, "talk", True)
         else:
             power = self.mood
+            condition = _kiss_condition(self.character.affection)
             action = ActionRecord(
-                command, "kiss", power >= 50 and self.character.affection >= 30
+                command, "kiss", condition is not None and power >= condition.difficulty
             )
 
         automatic = tuple(self._execute_auto(item) for item in self._collect_auto())
         if switch:
             response = self._switch(action, switch)
         else:
-            response = self._respond(action, power)
+            response = self._respond(action, power, condition)
         self.history += (action,)
         return replace(response, automatic=automatic)
 
@@ -268,7 +287,9 @@ class Session:
             line = f"「{switch.name}をつけたよ」"
         return Response(action, line, TurnDetails(None, None, 0, 1, 1, 0, 0, 0))
 
-    def _respond(self, action: ActionRecord, power: float | None) -> Response:
+    def _respond(
+        self, action: ActionRecord, power: float | None, condition: KissCondition | None
+    ) -> Response:
         kiss = action.command_id == "kiss"
         base_m = 0.05 if kiss else 0
         ability = 1 + self.character.ability_levels["M"] * 0.1
@@ -276,7 +297,11 @@ class Session:
         if not action.success:
             effect = _Effect()
         else:
-            rejection = max(0, 50 * 1.2 - self.mood) if kiss else 0
+            rejection = (
+                max(0, condition.difficulty * 1.2 - self.mood)
+                if condition is not None
+                else 0
+            )
             multiplier = max(0, 1 + (self.mood - 50 - rejection) / 100)
             effect = _Effect(
                 mood=10 if kiss else 40,
@@ -307,6 +332,7 @@ class Session:
             effect.mood,
             indirect,
             effect.affection,
+            condition,
         )
         return Response(action, line, details)
 
