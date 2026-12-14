@@ -68,9 +68,17 @@ def _show_details(details: TurnDetails) -> None:
     print("【判定と効果】")
     if details.power is None:
         print("成功条件 常に成功  コマンド実行力・実行難度 なし")
+    elif details.kiss_condition is None:
+        print("成功条件 好感度30未満のため必ず失敗")
+        print(f"コマンド実行力 {_number(details.power)}  実行難度 なし")
     else:
-        print("成功条件 ムード50以上かつ好感度30以上")
-        print(f"コマンド実行力 {_number(details.power)}  実行難度 50")
+        condition = details.kiss_condition
+        print(
+            f"成功条件 ムード{condition.difficulty}以上かつ好感度{condition.minimum_affection}以上"
+        )
+        print(
+            f"コマンド実行力 {_number(details.power)}  実行難度 {condition.difficulty}"
+        )
     print(
         "拒絶感",
         "発生なし" if details.rejection is None else _number(details.rejection),

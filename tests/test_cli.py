@@ -154,3 +154,11 @@ def test_装着と環境の切り替えで自動の口上を選択した応答�
         output = output.split(expected, 1)[1]
     assert "【自動】" not in output
     assert "会話 成功" in output
+
+
+def test_デバッグで好感度80のキスの成功条件と拒絶感を表示する():
+    output = run_cli("会話\n" * 10 + "終了\n再開始\nデバッグ\nキス\n")
+    assert "成功条件 ムード20以上かつ好感度80以上" in output
+    assert "コマンド実行力 20  実行難度 20" in output
+    assert "拒絶感 4\n" in output
+    assert "ムード・拒絶感 0.66" in output

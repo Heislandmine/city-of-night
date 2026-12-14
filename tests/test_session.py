@@ -285,3 +285,59 @@ def test_各自動応答は直前のムードを引き継いで上限を適用�
         ("香水", 98),
         ("BGM", 100),
     ]
+
+
+def test_会話で好感度50に達すると次回からムード35でキスできる(tmp_path):
+    path = tmp_path / "save.json"
+    session = start_session(path)
+    session.character = replace(session.character, affection=45)
+    session.play_turn("会話")
+    session.mood = 35
+    assert not session.play_turn("キス").action.success
+    session.finish()
+
+    restarted = start_session(path)
+    restarted.mood = 35
+    assert restarted.play_turn("キス").action.success
+
+
+def test_好感度50では選択時のムード35で成功し照明適用後の40で拒絶感を算出する():
+    session = start_session()
+    session.character = replace(session.character, affection=50)
+    session.play_turn("照明オン")
+    session.mood = 30
+    failed = session.play_turn("キス")
+    assert not failed.action.success
+    assert failed.details.rejection is None
+    assert session.mood == 35
+
+    passed = session.play_turn("キス")
+    assert passed.action.success
+    assert passed.details.power == 35
+    assert passed.details.rejection == 2
+    assert passed.details.mood_multiplier == pytest.approx(0.88)
+
+
+@pytest.mark.parametrize(
+    "affection, mood, rejection",
+    [
+        (29, 100, None),
+        (30, 50, 10),
+        (49, 49, None),
+        (49, 50, 10),
+        (50, 34, None),
+        (50, 35, 7),
+        (79, 34, None),
+        (79, 35, 7),
+        (80, 19, None),
+        (80, 20, 4),
+        (100, 25, 0),
+    ],
+)
+def test_開始時の好感度ごとのキスの境界(affection, mood, rejection):
+    session = start_session()
+    session.character = replace(session.character, affection=affection)
+    session.mood = mood
+    response = session.play_turn("キス")
+    assert response.action.success is (rejection is not None)
+    assert response.details.rejection == rejection
