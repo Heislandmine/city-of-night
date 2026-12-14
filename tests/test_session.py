@@ -1,8 +1,10 @@
+import json
 from dataclasses import replace
 from types import MappingProxyType
 
 import pytest
 
+import city_of_night
 from city_of_night import start_session
 
 ZERO_VALUES = {"B": 0, "C": 0, "V": 0, "A": 0, "M": 0}
@@ -64,6 +66,82 @@ def test_会話は失敗の次でも成功し好感度は成果だけに加算�
     assert session.results.gained_experience == ZERO_VALUES
 
 
+def test_同じ表示名でもキャラクターIDごとに別ファイルの口上を使う(
+    tmp_path, monkeypatch
+):
+    dialogue_dir = tmp_path / "dialogue"
+    dialogue_dir.mkdir()
+    monkeypatch.setattr(city_of_night, "_DIALOGUE_DIR", dialogue_dir)
+    for character_id, line in (
+        ("akari", "「アカリの口上」"),
+        ("other", "「別の口上」"),
+    ):
+        (dialogue_dir / f"{character_id}.json").write_text(
+            json.dumps({"talk": {"success": {"below_50": {"0": line}}}}),
+            encoding="utf-8",
+        )
+    save_path = tmp_path / "save.json"
+    save_path.write_text(
+        json.dumps(
+            {
+                "character_id": "other",
+                "name": "アカリ",
+                "affection": 30,
+                "experience": ZERO_VALUES,
+                "ability_levels": ZERO_VALUES,
+                "traits": [],
+                "marks": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert start_session().play_turn("会話").line == "「アカリの口上」"
+    session = start_session(save_path)
+    assert session.play_turn("会話").line == "「別の口上」"
+    session.finish()
+    assert start_session(save_path).play_turn("会話").line == "「別の口上」"
+
+
+def test_会話の口上はセッション開始時の好感度50で変わる():
+    below = start_session()
+    below.character = replace(below.character, affection=49)
+    at_boundary = start_session()
+    at_boundary.character = replace(at_boundary.character, affection=50)
+
+    assert below.play_turn("会話").line == "「ふふっ、そうなんだ」"
+    assert below.play_turn("会話").line == "「ふふっ、そうなんだ」"
+    assert (
+        at_boundary.play_turn("会話").line
+        == "「あなたと話すと、つい時間を忘れちゃうね」"
+    )
+
+
+@pytest.mark.parametrize(
+    ("affection", "line"),
+    [
+        (49, "「ふふっ、もう少し話していたいな」"),
+        (50, "「気づいたら、あなたに何でも話してるね」"),
+    ],
+)
+def test_会話の口上は開始時の好感度が同じでもMアビリティがLv1になると変わる(
+    affection, line
+):
+    session = start_session()
+    session.character = replace(session.character, affection=affection)
+    before = session.play_turn("会話").line
+
+    for level in (1, 3):
+        grown = start_session()
+        grown.character = replace(
+            grown.character,
+            affection=affection,
+            ability_levels=MappingProxyType(ZERO_VALUES | {"M": level}),
+        )
+        assert grown.play_turn("会話").line == line
+    assert before != line
+
+
 def test_キス会話キスで今回の快感から経験を集計する():
     session = start_session()
     first = session.play_turn("キス")
@@ -78,6 +156,57 @@ def test_キス会話キスで今回の快感から経験を集計する():
     assert session.results.affection_change == 15
     assert session.results.gained_experience == pytest.approx(ZERO_VALUES | {"M": 5.5})
     assert session.character == start_session().character
+
+
+@pytest.mark.parametrize(
+    ("affection", "level", "line"),
+    [
+        (49, 0, "「……ちょっと照れるね」"),
+        (50, 0, "「……うん、うれしい」"),
+        (49, 1, "「……少し、慣れてきたかも」"),
+        (50, 1, "「……もう少し、そばにいて」"),
+    ],
+)
+def test_キスに成功したときは開始時の好感度とMアビリティで口上が決まる(
+    affection, level, line
+):
+    session = start_session()
+    session.character = replace(
+        session.character,
+        affection=affection,
+        ability_levels=MappingProxyType(ZERO_VALUES | {"M": level}),
+    )
+    session.play_turn("会話")
+
+    response = session.play_turn("キス")
+
+    assert response.action.success
+    assert response.line == line
+
+
+@pytest.mark.parametrize(
+    ("affection", "level", "line"),
+    [
+        (49, 0, "「……まだ、そういう気分じゃないの」"),
+        (50, 0, "「……ごめんね、今は待ってほしいな」"),
+        (49, 1, "「……今は、もう少しゆっくりでいい？」"),
+        (50, 1, "「……今は、話していたいな」"),
+    ],
+)
+def test_キスに失敗したときも開始時の好感度とMアビリティで口上が決まる(
+    affection, level, line
+):
+    session = start_session()
+    session.character = replace(
+        session.character,
+        affection=affection,
+        ability_levels=MappingProxyType(ZERO_VALUES | {"M": level}),
+    )
+
+    response = session.play_turn("キス")
+
+    assert not response.action.success
+    assert response.line == line
 
 
 def test_会話の成果で開始時の好感度不足は補えない():
