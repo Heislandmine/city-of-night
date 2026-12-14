@@ -171,6 +171,8 @@ def test_操作画面の初期表示(tmp_path, size):
                 "その他",
                 "1 会話",
                 "2 キス",
+                "S 詳細",
+                "D デバッグ オフ",
             ]
             for widget in app.screen.query("Static, Button"):
                 if widget.display:
@@ -293,5 +295,93 @@ def test_累積快感の繰り越し時も行動で得た快感を表示(tmp_pat
         async with app.run_test() as pilot:
             await pilot.press("enter", "1", *(["2"] * 14))
             assert app.screen.query_one(Log).lines[-1] == "M快感 +0.075  M経験 +7.5"
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+def test_詳細を開いて同じターンに戻る(tmp_path, size):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("enter", "1", "2", "s")
+            lines = labels(app)
+            assert "アビリティ  B Lv.0  C Lv.0  V Lv.0  A Lv.0  M Lv.0" in lines
+            assert "経験  B 0  C 0  V 0  A 0  M 0" in lines
+            assert "累積快感  B 0  C 0  V 0  A 0  M 0.055" in lines
+            assert "獲得経験  B 0  C 0  V 0  A 0  M 5.5" in lines
+            assert "好感度増減量 +15" in lines
+            await pilot.press("escape")
+            assert "3ターン目  ムード 71.1  潤滑 0.0275" in labels(app)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+def test_クリックで詳細を開閉する(tmp_path, size):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("enter")
+            await pilot.click("#details")
+            assert "好感度増減量 0" in labels(app)
+            await pilot.click("#back")
+            assert "1ターン目  ムード 20  潤滑 0" in labels(app)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+def test_デバッグ中の行動だけに判定と効果を残す(tmp_path, size):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("enter", "1", "d")
+            log = app.screen.query_one(Log)
+            assert "【判定と効果】" not in log.lines
+            assert "2ターン目  ムード 60  潤滑 0" in labels(app)
+            await pilot.press("2")
+            assert "コマンド実行力 60  実行難度 50" in log.lines
+            assert "ムード 直接 10  間接 1.1" in log.lines
+            assert log.max_scroll_x == 0
+            previous = list(log.lines)
+            await pilot.press("d", "1")
+            assert list(log.lines[: len(previous)]) == previous
+            assert list(log.lines).count("【判定と効果】") == 1
+            assert "4ターン目" in " ".join(labels(app))
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+def test_クリックでデバッグ表示を切り替える(tmp_path, size):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("enter")
+            await pilot.click("#debug")
+            assert (
+                str(app.screen.query_one("#debug", Button).label) == "D デバッグ オン"
+            )
+            await pilot.press("2")
+            assert "拒絶感 発生なし" in app.screen.query_one(Log).lines
+            await pilot.click("#debug")
+            assert (
+                str(app.screen.query_one("#debug", Button).label) == "D デバッグ オフ"
+            )
+            assert "2ターン目  ムード 20  潤滑 0" in labels(app)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+def test_デバッグで自動実行後のムードと判定時の実行力を区別する(tmp_path, size):
+    async def check():
+        app = CityOfNight(tmp_path / "save.json")
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("enter", "tab", "1", "left", "d", "2")
+            lines = list(app.screen.query_one(Log).lines)
+            assert lines.index("ムード 30") < lines.index("2ターン目  キス 失敗")
+            assert "コマンド実行力 20  実行難度 50" in lines
 
     asyncio.run(check())
