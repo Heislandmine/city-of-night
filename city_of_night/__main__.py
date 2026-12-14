@@ -165,14 +165,13 @@ def main(argv: list[str] | None = None) -> None:
     parser = ArgumentParser(prog="city_of_night")
     parser.add_argument("--cli", action="store_true", help="開発用CLIで起動する")
     args = parser.parse_args(argv)
-    session = start_session(SAVE_PATH)
     if args.cli:
-        _run_cli(session)
+        _run_cli(start_session(SAVE_PATH))
         return
 
     from .tui import CityOfNight
 
-    CityOfNight(session).run()
+    CityOfNight(SAVE_PATH).run()
 
 
 if __name__ == "__main__":
