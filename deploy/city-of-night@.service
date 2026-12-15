@@ -1,0 +1,16 @@
+# Web版のサーバーをログインユーザーで常駐させる。インスタンス名にユーザー名を指定する。
+# 例：sudo systemctl enable --now city-of-night@pi.service
+[Unit]
+Description=City of Night web server (%i)
+After=network.target
+
+[Service]
+Type=simple
+User=%i
+WorkingDirectory=/home/%i/city-of-night
+ExecStart=/home/%i/.local/bin/uv run --no-sync python -m city_of_night --web --host 127.0.0.1 --port 8000 --save-dir /home/%i/.local/share/city-of-night/saves
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
