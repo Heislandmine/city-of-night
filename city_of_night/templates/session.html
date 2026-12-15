@@ -66,7 +66,7 @@
 <h3>{{ category.title }}</h3>
 <ul>
 {% for item in category.items %}
-{% set path = '/session/finish' if item.action_id == 'finish' else '/session/action/' ~ item.action_id %}
+{% set path = root ~ ('/session/finish' if item.action_id == 'finish' else '/session/action/' ~ item.action_id) %}
 <li><form method="post" action="{{ path }}" hx-post="{{ path }}" hx-target="#screen" hx-select="#screen" hx-swap="outerHTML"{% if item.action_id == 'finish' and not session.exhausted %} data-confirm="セッションを終了しますか？"{% endif %}><button type="submit" data-number="{{ item.number }}"{% if waiting %} disabled{% endif %}>{{ item.number }} {{ item.name }}</button></form></li>
 {% endfor %}
 </ul>

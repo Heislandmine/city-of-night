@@ -12,14 +12,14 @@
 <li>本日のセッション {{ "実施済み" if game.session_done else "未実施" }}</li>
 </ul>
 {% if contract %}{% include "contract.html" %}{% endif %}
-{% if contract and not game.session_done %}<form method="post" action="/session/start"><button type="submit">セッション開始</button></form>{% endif %}
+{% if contract and not game.session_done %}<form method="post" action="{{ root }}/session/start"><button type="submit">セッション開始</button></form>{% endif %}
 {% if game.prototype_finished %}{% include "prototype_end.html" %}{% else %}
-<form method="post" action="/next-day"><button type="submit">翌日へ</button></form>
+<form method="post" action="{{ root }}/next-day"><button type="submit">翌日へ</button></form>
 {% set offers = game.available_requests() %}
 {% include "requests.html" %}
 {% endif %}
 {% with saving = true %}{% include "slots.html" %}{% endwith %}
-<nav><a href="/title">タイトルへ</a></nav>
+<nav><a href="{{ root }}/title">タイトルへ</a></nav>
 {% include "settings.html" %}
 </main>
 {% endblock %}

@@ -4,7 +4,7 @@
 <h1>精算結果</h1>
 {% include "settlement.html" %}
 {% if game.prototype_finished %}{% include "prototype_end.html" %}{% endif %}
-<nav><a href="/" autofocus>拠点へ戻る</a></nav>
+<nav><a href="{{ root }}/" autofocus>拠点へ戻る</a></nav>
 {% include "settings.html" %}
 </main>
 {% endblock %}

@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .commands import FINISH, command_menu, find_item
 from .formatting import LogTurn, number, play_logged, result_rows, signed
@@ -13,15 +14,32 @@ from .game import Game, Offer, Slot, has_save, load_game, new_game, saved_slots
 _PACKAGE = Path(__file__).parent
 
 
-def create_app(save_dir: Path) -> FastAPI:
+class _StripPrefix:
+    """パスの先頭に公開パスの接頭辞があれば除いて渡す。"""
+
+    def __init__(self, app: ASGIApp, prefix: str) -> None:
+        self.app = app
+        self.prefix = prefix
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path: str = scope.get("path", "")
+        if self.prefix and (path == self.prefix or path.startswith(self.prefix + "/")):
+            scope = {**scope, "path": path[len(self.prefix) :] or "/"}
+        await self.app(scope, receive, send)
+
+
+def create_app(save_dir: Path, root_path: str = "") -> FastAPI:
     # Windowsのレジストリに左右されず、RFC 9239の種類で配信する
     mimetypes.add_type("text/javascript", ".js")
     app = FastAPI()
+    # 公開パスの接頭辞は、中継で除かれた場合も付いたままの場合も受け付ける
+    app.add_middleware(_StripPrefix, prefix=root_path)
     app.mount("/static", StaticFiles(directory=_PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=_PACKAGE / "templates")
     templates.env.filters["number"] = number
     templates.env.filters["signed"] = signed
     templates.env.globals["zip"] = zip
+    templates.env.globals["root"] = root_path
     # 全端末で共有する進行中のゲーム
     shared: dict[str, Game] = {}
     # 進行中のセッションの行動ログ。全端末で共有し、セッションの開始時に空にする
@@ -89,13 +107,13 @@ def create_app(save_dir: Path) -> FastAPI:
     def start_session(request: Request) -> Response:
         game = shared.get("game")
         if game is None:
-            return RedirectResponse("/", status_code=303)
+            return RedirectResponse(root_path + "/", status_code=303)
         try:
             game.start_session()
         except ValueError as error:
             return home_page(request, game, f"開始できません：{error}", 409)
         log.clear()
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(root_path + "/", status_code=303)
 
     @app.post("/session/action/{action_id}", response_model=None)
     def act(request: Request, action_id: str) -> Response:
@@ -115,7 +133,7 @@ def create_app(save_dir: Path) -> FastAPI:
             return finish_page(request, game)
         if "HX-Request" not in request.headers:
             # HTMXの準備前の通常の送信は、再読み込みで再実行しないよう転送する
-            return RedirectResponse("/", status_code=303)
+            return RedirectResponse(root_path + "/", status_code=303)
         return session_page(request, game, played=item.number)
 
     @app.post("/session/finish", response_model=None)
@@ -155,7 +173,7 @@ def create_app(save_dir: Path) -> FastAPI:
     def show_once(name: str, context: dict[str, object]) -> RedirectResponse:
         """結果を / で1回だけ表示するよう転送する。再読み込みでは拠点に戻り、再送しない。"""
         pending[:] = [(name, context)]
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(root_path + "/", status_code=303)
 
     def _refuse(request: Request, game: Game, message: str) -> HTMLResponse:
         """拠点の操作を拒否し、現在の画面に理由を添えて返す。"""
@@ -167,7 +185,7 @@ def create_app(save_dir: Path) -> FastAPI:
     def next_day(request: Request) -> Response:
         game = shared.get("game")
         if game is None:
-            return RedirectResponse("/", status_code=303)
+            return RedirectResponse(root_path + "/", status_code=303)
         contract = game.current_contract()
         offers = game.available_requests()
         before = contract and contract.stamina
@@ -198,7 +216,7 @@ def create_app(save_dir: Path) -> FastAPI:
     def settle(request: Request) -> Response:
         game = shared.get("game")
         if game is None:
-            return RedirectResponse("/", status_code=303)
+            return RedirectResponse(root_path + "/", status_code=303)
         before = game.available_requests()
         try:
             settlement = game.settle()
@@ -225,7 +243,7 @@ def create_app(save_dir: Path) -> FastAPI:
         game = new_game(save_dir=save_dir)
         game.autosave()
         shared["game"] = game
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(root_path + "/", status_code=303)
 
     @app.post("/load/{slot}")
     def load(slot: str) -> RedirectResponse:
@@ -235,13 +253,13 @@ def create_app(save_dir: Path) -> FastAPI:
             raise HTTPException(404, str(error)) from None
         game.autosave()
         shared["game"] = game
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(root_path + "/", status_code=303)
 
     @app.post("/accept/{request_id}", response_model=None)
     def accept(request: Request, request_id: str) -> Response:
         game = shared.get("game")
         if game is None:
-            return RedirectResponse("/", status_code=303)
+            return RedirectResponse(root_path + "/", status_code=303)
         try:
             game.accept_request(request_id)
         except ValueError as error:
@@ -249,7 +267,7 @@ def create_app(save_dir: Path) -> FastAPI:
         except OSError:
             message = "自動保存に失敗しました。もう一度受注してください"
             return home_page(request, game, message, 503)
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(root_path + "/", status_code=303)
 
     @app.post("/save/{slot}", response_class=HTMLResponse)
     def save(request: Request, slot: int) -> HTMLResponse:

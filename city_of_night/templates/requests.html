@@ -16,7 +16,7 @@
 {% endfor %}
 </ul>
 {% if offer.bonus %}<p>全達成ボーナス {{ offer.bonus }} G</p>{% endif %}
-{% if not contract %}<form method="post" action="/accept/{{ offer.id }}"><button type="submit">受注</button></form>{% endif %}
+{% if not contract %}<form method="post" action="{{ root }}/accept/{{ offer.id }}"><button type="submit">受注</button></form>{% endif %}
 </details>
 </li>
 {% endfor %}

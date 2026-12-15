@@ -7,12 +7,12 @@
 <li>
 <span>{{ label }} {% if summary %}{{ summary.day }}日目 所持金 {{ summary.money }}{% else %}空き{% endif %}</span>
 {% if saving and slot != "auto" %}
-<form hx-post="/save/{{ slot }}" hx-target="#slots" hx-swap="outerHTML"{% if summary %} data-confirm="{{ label }}に上書き保存しますか？"{% endif %}>
+<form hx-post="{{ root }}/save/{{ slot }}" hx-target="#slots" hx-swap="outerHTML"{% if summary %} data-confirm="{{ label }}に上書き保存しますか？"{% endif %}>
 <button type="submit">保存</button>
 </form>
 {% endif %}
 {% if summary %}
-<form method="post" action="/load/{{ slot }}"{% if saving or playing %} data-confirm="進行中のゲームを破棄して{{ label }}をロードしますか？"{% endif %}>
+<form method="post" action="{{ root }}/load/{{ slot }}"{% if saving or playing %} data-confirm="進行中のゲームを破棄して{{ label }}をロードしますか？"{% endif %}>
 <button type="submit">ロード</button>
 </form>
 {% endif %}

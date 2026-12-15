@@ -98,13 +98,18 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--save-dir", type=Path, default=Path("saves"), help="Web版の保存先"
     )
+    parser.add_argument(
+        "--root-path", default="", help="Web版の公開パスの接頭辞（例：/city-of-night）"
+    )
     args = parser.parse_args(argv)
     if args.web:
         import uvicorn
 
         from .web import create_app
 
-        uvicorn.run(create_app(args.save_dir), host=args.host, port=args.port)
+        uvicorn.run(
+            create_app(args.save_dir, args.root_path), host=args.host, port=args.port
+        )
         return
     if args.cli:
         _run_cli(start_session(SAVE_PATH))

@@ -1,13 +1,13 @@
 # Pi運用
 
-[Piでの運用方針](./adr/0006-tailscale.md)に従い、Raspberry Pi上でWeb版を常駐させ、本人の端末からTailscale経由で接続する手順を示す。ゲームサーバーは `127.0.0.1:8000` だけで待ち受け、`tailscale serve` がtailnetからのHTTPS接続を中継する。LANやインターネットには直接公開せず、ゲーム独自のログインも設けない。
+[Piでの運用方針](./adr/0006-tailscale.md)に従い、Raspberry Pi上でWeb版を常駐させ、本人の端末からTailscale経由で接続する手順を示す。ゲームサーバーは `127.0.0.1:8000` だけで待ち受け、`tailscale serve` がtailnetからのHTTPS接続のうち `/city-of-night` 配下を中継する。Piの `/` と `/gallery` は別のサービスが使っているため、Web版は `--root-path /city-of-night` で起動し、画面のリンクや転送先に接頭辞を付ける。LANやインターネットには直接公開せず、ゲーム独自のログインも設けない。
 
 | 項目 | 配置先 |
 | --- | --- |
 | コード | `~/city-of-night`（`git clone` したもの） |
 | セーブデータ | `~/.local/share/city-of-night/saves`（`auto.json` と `slot1.json`〜`slot10.json`） |
 | サービス | `city-of-night@<ユーザー名>.service`（ログインユーザーで実行） |
-| 接続先 | `https://<Piのマシン名>.<tailnet名>.ts.net/` |
+| 接続先 | `https://<Piのマシン名>.<tailnet名>.ts.net/city-of-night/` |
 
 以下のコマンドはPi上のログインユーザーで実行する。`sudo` を使う箇所以外は管理者権限を使わない。
 
@@ -44,8 +44,8 @@ curl --fail http://127.0.0.1:8000/
 
 1. PiにTailscaleをインストールし、`sudo tailscale up` で本人のtailnetに参加させる。
 2. Tailscaleの管理画面で、MagicDNSとHTTPS証明書を有効にする。
-3. Piで `sudo tailscale serve --bg 8000` を実行し、tailnetからのHTTPS接続を `127.0.0.1:8000` へ中継する。設定は再起動後も残る。`tailscale serve status` で確認できる。
-4. 本人の端末をtailnetに参加させ、`https://<Piのマシン名>.<tailnet名>.ts.net/` を開く。
+3. Piで `sudo tailscale serve --bg --set-path /city-of-night 8000` を実行し、`/city-of-night` 配下へのHTTPS接続を `127.0.0.1:8000` へ中継する。Tailscaleは接頭辞を除いて中継し、Web版は接頭辞の有無にかかわらず受け付ける。既存の `/` と `/gallery` の設定は残る。設定は再起動後も残り、`tailscale serve status` で確認できる。
+4. 本人の端末をtailnetに参加させ、`https://<Piのマシン名>.<tailnet名>.ts.net/city-of-night/` を開く。
 
 接続できる端末を本人のものに限定するため、次を守る。
 
@@ -73,6 +73,7 @@ curl --fail http://127.0.0.1:8000/
 - `uv sync --locked --no-dev` が成功し、Web版がPi上で起動すること（依存ライブラリのaarch64での互換性）
 - Piの再起動後にサービスが自動で起動すること
 - サーバーのプロセスを強制終了（`sudo systemctl kill --signal=SIGKILL "city-of-night@$(id -un).service"`）すると、5秒後に再起動すること
-- tailnetに参加した本人の端末（PCとスマートフォン）から接続でき、新規開始から受注、セッション、保存まで操作できること
+- `tailscale serve status` で `/` と `/gallery` の既存の中継が残っていること
+- tailnetに参加した本人の端末（PCとスマートフォン）から `/city-of-night/` に接続でき、新規開始から受注、セッション、保存まで操作できること
 - tailnetに参加していない端末やLAN内の別の端末から、Piの8000番ポートに接続できないこと
 - `deploy/update.sh` で取消すると何も変わらず、承認すると更新と起動確認が完了し、保存済みのデータで再開できること
