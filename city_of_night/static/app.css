@@ -1,0 +1,37 @@
+:root {
+  color-scheme: dark;
+  --background: #1e1f22;
+  --foreground: #d4d4d4;
+  --border: #4a4d52;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: ui-monospace, "BIZ UDGothic", "MS Gothic", Consolas, monospace;
+  line-height: 1.6;
+}
+
+.title {
+  display: grid;
+  min-height: 100dvh;
+  place-content: center;
+  padding: 1rem;
+  text-align: center;
+}
+
+.title h1 {
+  margin: 0;
+  padding: 0.5em 1em;
+  border-block: 1px solid var(--border);
+  font-size: clamp(1.75rem, 8vw, 3rem);
+  font-weight: normal;
+  letter-spacing: 0.1em;
+}
