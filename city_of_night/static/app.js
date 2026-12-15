@@ -26,6 +26,11 @@ window.htmx.config.responseHandling = [
   { code: "[45]..", swap: false, error: true },
 ];
 
+// HTMXは差し替えた要素の送信処理を整定（既定20ミリ秒後）で登録する。それまでに
+// 番号を確定すると通常の送信になり、再読み込みで同じコマンドを再送してしまうため、
+// 差し替えと同時に登録する。
+window.htmx.config.defaultSettleDelay = 0;
+
 // セッション画面のコマンド選択。数字キーで番号を入力し、Enterで確定する。
 let digits = "";
 

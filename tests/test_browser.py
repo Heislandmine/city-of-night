@@ -821,3 +821,244 @@ def test_翌日へ進み任意精算と満了時の自動精算の結果から�
         assert problems == []
     finally:
         context.close()
+
+
+class _Player:
+    """1種類の入力方法だけで画面を操作する。"""
+
+    def __init__(self, page: Page, method: str) -> None:
+        self.page = page
+        self.method = method
+
+    def press(self, locator: Locator) -> None:
+        if self.method == "キーボード":
+            self._focus(locator)
+            self.page.keyboard.press("Enter")
+        elif self.method == "マウス":
+            locator.click()
+        else:
+            locator.tap()
+
+    def toggle(self, summary: Locator) -> None:
+        """依頼の詳細を開く。キーボードではSpaceで開閉する。"""
+        if self.method == "キーボード":
+            self._focus(summary)
+            self.page.keyboard.press("Space")
+        else:
+            self.press(summary)
+
+    def command(self, number: int) -> None:
+        if self.method == "キーボード":
+            self.page.keyboard.type(str(number))
+            self.page.keyboard.press("Enter")
+        else:
+            self.press(_command(self.page, number))
+
+    def advance(self) -> None:
+        if self.method == "キーボード":
+            self.page.keyboard.press("Space")
+        else:
+            self.press(_shown_line(self.page))
+
+    def skip(self) -> None:
+        if self.method == "キーボード":
+            self.page.keyboard.press("Escape")
+        else:
+            self.press(self.page.get_by_role("button", name="スキップ"))
+
+    def play(self, number: int, turn: int) -> None:
+        """コマンドを実行し、口上の送りが始まれば残りをスキップする。"""
+        self.command(number)
+        expect(self.page.get_by_text(f"{turn}ターン目", exact=True)).to_be_visible()
+        if self.page.locator("#dialogue-skip").is_visible():
+            self.skip()
+        expect(_command(self.page, 31)).to_be_enabled()
+
+    def _focus(self, locator: Locator) -> None:
+        """Tabだけでフォーカスを移す。"""
+        expect(locator).to_be_visible()
+        for _ in range(80):
+            if locator.evaluate("element => element === document.activeElement"):
+                return
+            self.page.keyboard.press("Tab")
+        raise AssertionError("Tabでフォーカスできない")
+
+
+PLAYTHROUGHS = [
+    ("キーボード", "デスクトップPC"),
+    ("キーボード", "ノートPC"),
+    ("マウス", "デスクトップPC"),
+    ("マウス", "ノートPC"),
+    ("タッチ", "スマートフォン標準"),
+    ("タッチ", "スマートフォン小型"),
+]
+
+
+@pytest.mark.parametrize(("method", "viewport"), PLAYTHROUGHS)
+def test_1種類の入力方法だけで新規開始から試作終了まで通しプレイできる(
+    browser: Browser, tmp_path: Path, method: str, viewport: str
+):
+    width = VIEWPORTS[viewport]["width"]
+    context = _new_context(browser, viewport)
+    other = _new_context(browser, viewport)
+    dialogs: list[str] = []
+
+    def accept(dialog: Dialog) -> None:
+        dialogs.append(dialog.message)
+        dialog.accept()
+
+    try:
+        with _serve(tmp_path) as url:
+            page = context.new_page()
+            problems = _watch(page)
+            page.on("dialog", accept)
+            player = _Player(page, method)
+            page.goto(url)
+            player.press(page.get_by_role("button", name="新規開始"))
+            expect(page.get_by_text("1日目", exact=True)).to_be_visible()
+
+            # 受注
+            offer = (
+                page.locator("#requests")
+                .get_by_role("listitem")
+                .filter(has_text="夜景の下見")
+            )
+            player.toggle(offer.locator("summary"))
+            player.press(offer.get_by_role("button", name="受注"))
+            expect(
+                page.get_by_text("契約中の依頼 夜景の下見", exact=True)
+            ).to_be_visible()
+            _assert_fits(page, width)
+
+            # 1日目の育成：口上を1件ずつ送り、次のターンは残りをスキップする
+            player.press(page.get_by_role("button", name="セッション開始"))
+            expect(page.get_by_text("1ターン目", exact=True)).to_be_visible()
+            player.play(11, 2)
+            player.command(1)
+            expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+            expect(_shown_line(page)).to_have_text("「いい香りだね」")
+            expect(_command(page, 1)).to_be_disabled()
+            player.advance()
+            expect(_shown_line(page)).to_have_text("「へえ、面白いね。続けて」")
+            expect(_command(page, 1)).to_be_enabled()
+            player.command(1)
+            expect(page.get_by_text("4ターン目", exact=True)).to_be_visible()
+            expect(_shown_line(page)).to_have_text("「いい香りだね」")
+            player.skip()
+            expect(_shown_line(page)).to_have_text("「へえ、面白いね。続けて」")
+            for entry in _log_entries(page, 3).all():
+                expect(entry).to_be_visible()
+            expect(page.get_by_text("4ターン目", exact=True)).to_be_visible()
+            _assert_fits(page, width)
+
+            # 再接続：別のブラウザと再読み込みで、送りを再生せず同じターンに戻る
+            second = other.new_page()
+            problems += _watch(second)
+            second.goto(url)
+            expect(second.get_by_text("4ターン目", exact=True)).to_be_visible()
+            expect(_shown_line(second)).to_have_text("「へえ、面白いね。続けて」")
+            page.reload()
+            expect(page.locator("#log .turn")).to_have_count(3)
+            expect(page.get_by_text("4ターン目", exact=True)).to_be_visible()
+            expect(_shown_line(page)).to_have_text("「へえ、面白いね。続けて」")
+            expect(_command(page, 1)).to_be_enabled()
+
+            player.command(31)
+            expect(page.get_by_role("heading", name="セッション結果")).to_be_visible()
+            _assert_fits(page, width)
+            player.press(page.get_by_role("link", name="拠点へ戻る"))
+            expect(page.get_by_text("本日のセッション 実施済み")).to_be_visible()
+
+            # 2日目の育成で両方の目標を達成する
+            player.press(page.get_by_role("button", name="翌日へ"))
+            expect(page.locator("#day-result")).to_contain_text("2日目になりました")
+            _assert_fits(page, width)
+            player.press(page.get_by_role("link", name="拠点へ戻る"))
+            player.press(page.get_by_role("button", name="セッション開始"))
+            expect(page.get_by_text("1ターン目", exact=True)).to_be_visible()
+            for turn, number in enumerate([1, 1, 2, 2, 2], start=2):
+                player.play(number, turn)
+            expect(page.locator("#log .entry").last).to_contain_text("キス 成功")
+            player.command(31)
+            expect(page.get_by_role("heading", name="セッション結果")).to_be_visible()
+            player.press(page.get_by_role("link", name="拠点へ戻る"))
+            contract = page.locator("#contract")
+            expect(contract.get_by_text("好感度 30以上 達成")).to_be_visible()
+            expect(contract.get_by_text("Mアビリティ Lv1以上 達成")).to_be_visible()
+
+            # 全達成で精算し、後続の依頼が現れる
+            player.press(contract.get_by_role("button", name="精算"))
+            settlement = page.locator("#settlement")
+            expect(settlement).to_contain_text("夜景の下見 全達成")
+            expect(settlement).to_contain_text("全達成ボーナス 50 G")
+            expect(settlement).to_contain_text("支払額 300 G")
+            expect(settlement).to_contain_text("新しい依頼 撮影の練習")
+            _assert_fits(page, width)
+            player.press(page.get_by_role("link", name="拠点へ戻る"))
+            expect(page.get_by_text("所持金 300", exact=True)).to_be_visible()
+
+            # 手動枠に保存し、タイトルからロードして再開する
+            slot1 = _slot(page, "枠1")
+            player.press(slot1.get_by_role("button", name="保存"))
+            expect(slot1).to_contain_text("枠1 2日目 所持金 300")
+            player.press(page.get_by_role("link", name="タイトルへ"))
+            expect(
+                page.get_by_role("heading", name="City of Night", level=1)
+            ).to_be_visible()
+            player.press(_slot(page, "枠1").get_by_role("button", name="ロード"))
+            expect(page.get_by_text("2日目", exact=True)).to_be_visible()
+            expect(page.get_by_text("所持金 300", exact=True)).to_be_visible()
+
+        # サーバーを再起動しても、報酬や回復を重複させずに自動枠から再開する
+        with _serve(tmp_path) as url:
+            page.goto(url)
+            expect(page.get_by_text("2日目", exact=True)).to_be_visible()
+            expect(page.get_by_text("所持金 300", exact=True)).to_be_visible()
+            expect(page.get_by_text("契約中の依頼 なし", exact=True)).to_be_visible()
+
+            # 残りの依頼を育成せずに精算し、候補を使い切ると試作終了になる。
+            # 撮影の練習は、夜景の下見で上げた好感度で目標の一つを満たす
+            results = {
+                "初めての朗読": "未達成",
+                "撮影の練習": "部分達成",
+                "音合わせ": "未達成",
+            }
+            for title, outcome in results.items():
+                offer = (
+                    page.locator("#requests")
+                    .get_by_role("listitem")
+                    .filter(has_text=title)
+                )
+                player.toggle(offer.locator("summary"))
+                player.press(offer.get_by_role("button", name="受注"))
+                player.press(
+                    page.locator("#contract").get_by_role("button", name="精算")
+                )
+                expect(page.locator("#settlement")).to_contain_text(
+                    f"{title} {outcome}"
+                )
+                if title != "音合わせ":
+                    expect(page.locator("#prototype-end")).to_have_count(0)
+                    player.press(page.get_by_role("link", name="拠点へ戻る"))
+            expect(page.locator("#prototype-end")).to_contain_text("試作終了")
+            _assert_fits(page, width)
+            player.press(page.get_by_role("link", name="拠点へ戻る"))
+            expect(page.locator("#prototype-end")).to_contain_text("試作終了")
+            expect(page.get_by_role("button", name="翌日へ")).to_have_count(0)
+            expect(page.locator("#requests")).to_have_count(0)
+            expect(page.get_by_text("所持金 500", exact=True)).to_be_visible()
+            _assert_fits(page, width)
+
+        assert dialogs == [
+            "セッションを終了しますか？",
+            "セッションを終了しますか？",
+            "この依頼を精算しますか？",
+            "進行中のゲームを破棄して枠1をロードしますか？",
+            "未達成の目標があります。この依頼を精算しますか？",
+            "未達成の目標があります。この依頼を精算しますか？",
+            "未達成の目標があります。この依頼を精算しますか？",
+        ]
+        assert problems == []
+    finally:
+        context.close()
+        other.close()
