@@ -2,7 +2,7 @@
 
 [正式仕様](../spec/WebUI.md) ｜ [依頼の進行計画](./依頼の受注から精算まで.md) ｜ [検証手順](../開発ツール.md#web-ui導入後の検証方針)
 
-**計画段階**。[#35](https://github.com/Heislandmine/city-of-night/issues/35) の工程5（[#40](https://github.com/Heislandmine/city-of-night/issues/40)）を以下の工程1〜8で実現する。工程8の完了後に既存の [#41](https://github.com/Heislandmine/city-of-night/issues/41) で3人・9件の調整に進む。工程9のPi配置は別に進める。TUI廃止は通しプレイ後に判断する。
+**工程1〜8は完了**。[#35](https://github.com/Heislandmine/city-of-night/issues/35) の工程5（[#40](https://github.com/Heislandmine/city-of-night/issues/40)）を完了した。工程9のPi配置は別に扱う。
 
 各工程で公開インターフェースと検証範囲を合意してからTDDで進める。コード修正後は毎回ブラウザテストを含む全体検証を行う。表示変更時には2ブラウザ×4サイズのスクリーンショットを確認し、問題を直したら再確認する。
 
@@ -60,7 +60,7 @@
 前提工程：[#52](https://github.com/Heislandmine/city-of-night/issues/52)
 
 - [x] 新規開始から受注、育成、精算、再開、試作終了までをキーボードのみ・マウスのみ・タッチのみで検証する。既存のブラウザテストを補い、再接続・口上送り・スキップも確認する。
-- [x] ChromiumとFirefoxの各4サイズで全体検証・表示確認の結果と未検証範囲を記録する。実機は不要。TUI廃止の判断材料を残し、数値調整は#41に引き継ぐ。
+- [x] ChromiumとFirefoxの各4サイズで全体検証・表示確認の結果と未検証範囲を記録する。実機は不要。TUI廃止の判断材料を残す。
 
 ## 9. Raspberry PiでWeb版を起動・更新し、Tailscale経由で確認する（[#54](https://github.com/Heislandmine/city-of-night/issues/54)）
 
@@ -91,10 +91,10 @@
 - TUIにだけある操作は、タブ切り替え、PageUp・PageDownでのログ送り、Qでの終了と成果の破棄確認。Web版ではカテゴリ見出しの一覧、ブラウザのスクロール、拠点への復帰で代わる。
 - 廃止するかは人間が判断する。
 
-#### #41への引き継ぎ
+#### サンプルの数値に関する観察記録
 
 - 「夜景の下見」は2回のセッション（計8ターン、会話4回とキス3回）で全達成でき、2日目のセッションだけで好感度が+40（30 → 70）になる。
-- その結果、後続の「撮影の練習」は受注した時点で好感度50以上の目標を満たしており、育成せずに部分達成になる。後続依頼の好感度目標と、キスの好感度上昇量を調整の対象とする。
+- その結果、後続の「撮影の練習」は受注した時点で好感度50以上の目標を満たしており、育成せずに部分達成になる。[#69](https://github.com/Heislandmine/city-of-night/issues/69) で開発用サンプルに移す方針となったため、[#41](https://github.com/Heislandmine/city-of-night/issues/41) の数値調整は見送った。
 
 ### 工程9（#54）のPiでの確認
 
