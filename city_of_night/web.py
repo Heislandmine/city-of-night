@@ -26,6 +26,8 @@ def create_app(save_dir: Path) -> FastAPI:
     shared: dict[str, Game] = {}
     # 進行中のセッションの行動ログ。全端末で共有し、セッションの開始時に空にする
     log: list[LogTurn] = []
+    # 転送先の / で1回だけ表示する結果画面（テンプレート名と値）。サーバーに残さない
+    pending: list[tuple[str, dict[str, object]]] = []
     if has_save(save_dir):
         shared["game"] = load_game(save_dir)
 
@@ -48,6 +50,9 @@ def create_app(save_dir: Path) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def top(request: Request) -> HTMLResponse:
+        if pending:
+            name, context = pending.pop()
+            return templates.TemplateResponse(request, name, context)
         game = shared.get("game")
         if game is None:
             return title_page(request)
@@ -92,8 +97,8 @@ def create_app(save_dir: Path) -> FastAPI:
         log.clear()
         return RedirectResponse("/", status_code=303)
 
-    @app.post("/session/action/{action_id}", response_class=HTMLResponse)
-    def act(request: Request, action_id: str) -> HTMLResponse:
+    @app.post("/session/action/{action_id}", response_model=None)
+    def act(request: Request, action_id: str) -> Response:
         game = shared.get("game")
         if game is None:
             return title_page(request)
@@ -108,10 +113,13 @@ def create_app(save_dir: Path) -> FastAPI:
         log.append(play_logged(session, item.name))
         if session.exhausted:
             return finish_page(request, game)
+        if "HX-Request" not in request.headers:
+            # HTMXの準備前の通常の送信は、再読み込みで再実行しないよう転送する
+            return RedirectResponse("/", status_code=303)
         return session_page(request, game, played=item.number)
 
-    @app.post("/session/finish", response_class=HTMLResponse)
-    def finish(request: Request) -> HTMLResponse:
+    @app.post("/session/finish", response_model=None)
+    def finish(request: Request) -> Response:
         game = shared.get("game")
         if game is None:
             return title_page(request)
@@ -120,8 +128,11 @@ def create_app(save_dir: Path) -> FastAPI:
             return home_page(request, game, message, 409)
         return finish_page(request, game)
 
-    def finish_page(request: Request, game: Game) -> HTMLResponse:
-        """セッションを終了して成果を表示する。保存に失敗したらセッションに戻す。"""
+    def finish_page(request: Request, game: Game) -> Response:
+        """セッションを終了して成果を表示する。保存に失敗したらセッションに戻す。
+
+        HTMXの準備前の通常の送信では、再読み込みで再送しないよう / へ転送して表示する。
+        """
         session = game.session
         assert session is not None
         before = session.character
@@ -132,15 +143,19 @@ def create_app(save_dir: Path) -> FastAPI:
             message = "自動保存に失敗しました。もう一度終了してください"
             return session_page(request, game, message, 503)
         log.clear()
-        return templates.TemplateResponse(
-            request,
-            "result.html",
-            {
-                "rows": list(result_rows(before, after)),
-                "forced": forced,
-                "contract": game.current_contract(),
-            },
-        )
+        context: dict[str, object] = {
+            "rows": list(result_rows(before, after)),
+            "forced": forced,
+            "contract": game.current_contract(),
+        }
+        if "HX-Request" not in request.headers:
+            return show_once("result.html", context)
+        return templates.TemplateResponse(request, "result.html", context)
+
+    def show_once(name: str, context: dict[str, object]) -> RedirectResponse:
+        """結果を / で1回だけ表示するよう転送する。再読み込みでは拠点に戻り、再送しない。"""
+        pending[:] = [(name, context)]
+        return RedirectResponse("/", status_code=303)
 
     def _refuse(request: Request, game: Game, message: str) -> HTMLResponse:
         """拠点の操作を拒否し、現在の画面に理由を添えて返す。"""
@@ -168,8 +183,7 @@ def create_app(save_dir: Path) -> FastAPI:
             # 受注前の情報を伏せるため、回復は契約中だった対象者だけ示す
             key = game.definitions.requests[contract.offer.id].character_id
             recovery = (before, game.people[key].stamina, contract.max_stamina)
-        return templates.TemplateResponse(
-            request,
+        return show_once(
             "day.html",
             {
                 "game": game,
@@ -193,8 +207,7 @@ def create_app(save_dir: Path) -> FastAPI:
         except OSError:
             message = "自動保存に失敗しました。もう一度精算してください"
             return home_page(request, game, message, 503)
-        return templates.TemplateResponse(
-            request,
+        return show_once(
             "settled.html",
             {
                 "game": game,

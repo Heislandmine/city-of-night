@@ -26,6 +26,11 @@ window.htmx.config.responseHandling = [
   { code: "[45]..", swap: false, error: true },
 ];
 
+// HTMXは差し替えた要素の送信処理を整定（既定20ミリ秒後）で登録する。それまでに
+// 番号を確定すると通常の送信になり、再読み込みで同じコマンドを再送してしまうため、
+// 差し替えと同時に登録する。
+window.htmx.config.defaultSettleDelay = 0;
+
 // セッション画面のコマンド選択。数字キーで番号を入力し、Enterで確定する。
 let digits = "";
 
@@ -93,8 +98,8 @@ document.addEventListener("keydown", (event) => {
 });
 
 // 送信した入力は消し、差し替え後の画面で入力中の番号とキーボードの選択を引き継ぐ。
-// HTMXの準備前に通常の送信で画面を読み込み直したときは、実行したコマンドを選び直す。
-let focusedNumber = document.getElementById("dialogue")?.dataset.play ?? null;
+// HTMXの準備前の通常の送信はサーバーが拠点へ転送するため、読み込み直した画面では送りを再生しない。
+let focusedNumber = null;
 document.addEventListener("htmx:beforeRequest", () => {
   digits = "";
   showNumber();
@@ -283,4 +288,3 @@ document.addEventListener("click", (event) => {
 document.addEventListener("htmx:afterSwap", applySettings);
 
 applySettings();
-startPlayback();
