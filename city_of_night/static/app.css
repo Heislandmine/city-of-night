@@ -3,6 +3,8 @@
   --background: #1e1f22;
   --foreground: #d4d4d4;
   --border: #4a4d52;
+  --surface: #2b2d31;
+  --accent: #8fb8d8;
 }
 
 *,
@@ -34,4 +36,99 @@ body {
   font-size: clamp(1.75rem, 8vw, 3rem);
   font-weight: normal;
   letter-spacing: 0.1em;
+}
+
+.title {
+  gap: 1.5rem;
+  justify-items: center;
+}
+
+.title > form,
+.title > a {
+  justify-self: center;
+}
+
+.home {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.home h1,
+.slots h2 {
+  margin: 0 0 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 1.25rem;
+  font-weight: normal;
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.slots {
+  width: 100%;
+  max-width: 32rem;
+  text-align: left;
+}
+
+.slots ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slots li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px dotted var(--border);
+}
+
+.slots li > span {
+  flex: 1 1 0;
+  min-width: 9em;
+}
+
+.slots form,
+.title form {
+  margin: 0;
+}
+
+.message {
+  margin: 0 0 0.5rem;
+  color: var(--accent);
+}
+
+button {
+  min-width: 4.5rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover,
+button:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+a {
+  color: var(--accent);
+}
+
+nav {
+  margin-top: 1.5rem;
 }

@@ -1,0 +1,22 @@
+<section id="slots" class="slots">
+<h2>{{ "保存とロード" if saving else "ロード" }}</h2>
+{% if message %}<p class="message" role="status">{{ message }}</p>{% endif %}
+<ul>
+{% for slot, summary in slots.items() %}
+{% set label = "自動" if slot == "auto" else "枠" ~ slot %}
+<li>
+<span>{{ label }} {% if summary %}{{ summary.day }}日目 所持金 {{ summary.money }}{% else %}空き{% endif %}</span>
+{% if saving and slot != "auto" %}
+<form hx-post="/save/{{ slot }}" hx-target="#slots" hx-swap="outerHTML"{% if summary %} data-confirm="{{ label }}に上書き保存しますか？"{% endif %}>
+<button type="submit">保存</button>
+</form>
+{% endif %}
+{% if summary %}
+<form method="post" action="/load/{{ slot }}"{% if saving or playing %} data-confirm="進行中のゲームを破棄して{{ label }}をロードしますか？"{% endif %}>
+<button type="submit">ロード</button>
+</form>
+{% endif %}
+</li>
+{% endfor %}
+</ul>
+</section>

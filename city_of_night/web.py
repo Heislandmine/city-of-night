@@ -1,23 +1,87 @@
 import mimetypes
 from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+
+from .game import Game, Slot, has_save, load_game, new_game, saved_slots
 
 _PACKAGE = Path(__file__).parent
 
 
-def create_app() -> FastAPI:
+def create_app(save_dir: Path) -> FastAPI:
     # Windowsのレジストリに左右されず、RFC 9239の種類で配信する
     mimetypes.add_type("text/javascript", ".js")
     app = FastAPI()
     app.mount("/static", StaticFiles(directory=_PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=_PACKAGE / "templates")
+    # 全端末で共有する進行中のゲーム
+    shared: dict[str, Game] = {}
+    if has_save(save_dir):
+        shared["game"] = load_game(save_dir)
+
+    def title_page(request: Request) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request,
+            "title.html",
+            {"playing": "game" in shared, "slots": saved_slots(save_dir)},
+        )
 
     @app.get("/", response_class=HTMLResponse)
+    def top(request: Request) -> HTMLResponse:
+        game = shared.get("game")
+        if game is None:
+            return title_page(request)
+        return templates.TemplateResponse(
+            request, "home.html", {"game": game, "slots": saved_slots(save_dir)}
+        )
+
+    @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(request, "title.html")
+        return title_page(request)
+
+    @app.post("/new")
+    def start() -> RedirectResponse:
+        game = new_game(save_dir=save_dir)
+        game.autosave()
+        shared["game"] = game
+        return RedirectResponse("/", status_code=303)
+
+    @app.post("/load/{slot}")
+    def load(slot: str) -> RedirectResponse:
+        try:
+            game = load_game(save_dir, _parse_slot(slot))
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from None
+        game.autosave()
+        shared["game"] = game
+        return RedirectResponse("/", status_code=303)
+
+    @app.post("/save/{slot}", response_class=HTMLResponse)
+    def save(request: Request, slot: int) -> HTMLResponse:
+        game = shared.get("game")
+        try:
+            if game is None:
+                raise ValueError("ゲームが開始されていません")
+            game.save(slot)
+            message = f"枠{slot}に保存しました"
+        except ValueError as error:
+            message = f"保存できません：{error}"
+        return templates.TemplateResponse(
+            request,
+            "slots.html",
+            {"slots": saved_slots(save_dir), "saving": True, "message": message},
+        )
 
     return app
+
+
+def _parse_slot(text: str) -> Slot:
+    if text == "auto":
+        return "auto"
+    try:
+        return int(text)
+    except ValueError:
+        raise HTTPException(404) from None
