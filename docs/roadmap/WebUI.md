@@ -10,8 +10,8 @@
 
 前提工程：なし
 
-- [ ] uvでCPython 3.15と採用ライブラリの互換性を確認し、Uvicorn・FastAPI・Jinja2でタイトルを表示する。HTMXの部分更新と素のJS・CSSを使い、Node.jsを必須にしない。
-- [ ] Playwrightの導入・ブラウザ準備・起動手順を開発ツールに記録し、pytestでHTTP応答と2エンジン×4画面の表示を検証する。既存CLI・TUIの起動を維持する。
+- [x] uvでCPython 3.15と採用ライブラリの互換性を確認し、Uvicorn・FastAPI・Jinja2でタイトルを表示する。HTMXの部分更新と素のJS・CSSを使い、Node.jsを必須にしない。
+- [x] Playwrightの導入・ブラウザ準備・起動手順を開発ツールに記録し、pytestでHTTP応答と2エンジン×4画面の表示を検証する。既存CLI・TUIの起動を維持する。
 
 ## 2. タイトルから拠点に入り、端末をまたいで保存・再開する（[#47](https://github.com/Heislandmine/city-of-night/issues/47)）
 

@@ -92,7 +92,17 @@ def _run_cli(initial_session: Session) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = ArgumentParser(prog="city_of_night")
     parser.add_argument("--cli", action="store_true", help="開発用CLIで起動する")
+    parser.add_argument("--web", action="store_true", help="Web版のサーバーを起動する")
+    parser.add_argument("--host", default="127.0.0.1", help="Web版の待受アドレス")
+    parser.add_argument("--port", type=int, default=8000, help="Web版の待受ポート")
     args = parser.parse_args(argv)
+    if args.web:
+        import uvicorn
+
+        from .web import create_app
+
+        uvicorn.run(create_app(), host=args.host, port=args.port)
+        return
     if args.cli:
         _run_cli(start_session(SAVE_PATH))
         return
