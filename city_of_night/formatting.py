@@ -1,7 +1,91 @@
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from . import Character, TurnDetails, kiss_condition
+from . import Character, Session, TurnDetails, kiss_condition
+
+
+@dataclass(frozen=True)
+class Change:
+    """増減1項目の表示。direction は増加が up、減少が down、状態の変化は空。"""
+
+    text: str
+    direction: str = ""
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    """行動ログの1件。口上1件に対応する。"""
+
+    automatic: bool
+    command: str
+    # 判定のあるコマンドだけ「成功」か「失敗」
+    outcome: str | None
+    line: str
+    changes: tuple[Change, ...] = ()
+    # デバッグ表示でだけ見せる判定条件・補正倍率・計算過程
+    debug: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class LogTurn:
+    number: int
+    entries: tuple[LogEntry, ...]
+
+
+def _delta(
+    label: str, old: float | None, new: float | None, places: int = 2
+) -> tuple[Change, ...]:
+    if old is None or new is None or old == new:
+        return ()
+    return (
+        Change(f"{label} {signed(new - old, places)}", "up" if new > old else "down"),
+    )
+
+
+def play_logged(session: Session, command: str) -> LogTurn:
+    """1ターンを実行し、自動実行から選択行動まで発生順のログを返す。"""
+    stamina, mood = session.stamina, session.mood
+    lubrication = session.lubrication
+    experience = session.results.gained_experience["M"]
+    equipped, environment = session.equipped, session.environment.copy()
+    response = session.play_turn(command)
+    entries: list[LogEntry] = []
+    for auto in response.automatic:
+        changes = _delta("体力", stamina, auto.stamina_after) + _delta(
+            "ムード", mood, auto.mood_after
+        )
+        debug = (f"実行後のムード {number(auto.mood_after)}",)
+        entries.append(LogEntry(True, auto.name, None, auto.line, changes, debug))
+        stamina, mood = auto.stamina_after, auto.mood_after
+    details = response.details
+    changes = (
+        _delta("体力", stamina, session.stamina)
+        + _delta("ムード", mood, session.mood)
+        + _delta("好感度", 0, details.affection)
+        + _delta("潤滑", lubrication, session.lubrication, 4)
+        + _delta("M快感", 0, details.pleasure_m, 4)
+        + _delta("M経験", experience, session.results.gained_experience["M"])
+    )
+    if equipped != session.equipped:
+        changes += (Change("装着 " + ("・".join(session.equipped) or "なし")),)
+    if environment != session.environment:
+        changes += (
+            Change("環境 " + ("・".join(sorted(session.environment)) or "なし")),
+        )
+    judged = details.power is not None
+    outcome = ("成功" if response.action.success else "失敗") if judged else None
+    entries.append(
+        LogEntry(
+            False,
+            response.action.name,
+            outcome,
+            response.line,
+            changes,
+            tuple(detail_lines(details)),
+        )
+    )
+    return LogTurn(len(session.history), tuple(entries))
 
 
 def number(value: float, places: int = 2) -> str:

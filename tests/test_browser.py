@@ -327,11 +327,33 @@ def test_キーボードだけで番号入力と矢印でコマンドを実行�
         keyboard.press("Enter")
         expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
 
+        # 未読の口上がある間は番号を受け付けず、Enterで次の口上へ送る
+        expect(_shown_line(page)).to_have_text("「いい香りだね」")
+        keyboard.press("1")
+        expect(number_input).to_be_hidden()
+        keyboard.press("Enter")
+        expect(_shown_line(page)).to_have_text("「へえ、面白いね。続けて」")
+        expect(_command(page, 1)).to_be_focused()
+        expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+
+        # Spaceでも送れ、Escで残りをスキップできる
+        keyboard.press("Enter")
+        expect(page.get_by_text("4ターン目", exact=True)).to_be_visible()
+        keyboard.press("Space")
+        expect(_shown_line(page)).to_have_text("「へえ、面白いね。続けて」")
+        expect(_command(page, 1)).to_be_focused()
+        keyboard.press("Enter")
+        expect(page.get_by_text("5ターン目", exact=True)).to_be_visible()
+        keyboard.press("Escape")
+        expect(_shown_line(page)).to_have_text("「へえ、面白いね。続けて」")
+        expect(_command(page, 1)).to_be_focused()
+        expect(page.get_by_text("5ターン目", exact=True)).to_be_visible()
+
         # 別の端末で同じターンに戻る
         second = other.new_page()
         problems += _watch(second)
         second.goto(fresh_url)
-        expect(second.get_by_text("3ターン目", exact=True)).to_be_visible()
+        expect(second.get_by_text("5ターン目", exact=True)).to_be_visible()
 
         # 確認を取り消すと終了しない
         dialogs: list[str] = []
@@ -343,7 +365,7 @@ def test_キーボードだけで番号入力と矢印でコマンドを実行�
         page.once("dialog", dismiss)
         keyboard.type("31")
         keyboard.press("Enter")
-        expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+        expect(page.get_by_text("5ターン目", exact=True)).to_be_visible()
         assert dialogs == ["セッションを終了しますか？"]
 
         page.once("dialog", lambda dialog: dialog.accept())
@@ -389,7 +411,8 @@ def test_クリックやタップでコマンドを実行し古い画面の操�
 
         _press(_command(page, 2), touch)
         expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
-        expect(page.locator("#last-turn")).to_contain_text("キス 失敗")
+        _press(_shown_line(page), touch)
+        expect(page.locator("#log .entry").last).to_contain_text("キス 失敗")
         _assert_fits(page, size["width"])
 
         page.once("dialog", lambda dialog: dialog.accept())
@@ -398,6 +421,156 @@ def test_クリックやタップでコマンドを実行し古い画面の操�
         _assert_fits(page, size["width"])
         _press(page.get_by_role("link", name="拠点へ戻る"), touch)
         expect(page.get_by_text("本日のセッション 実施済み")).to_be_visible()
+        assert problems == []
+    finally:
+        context.close()
+        other.close()
+
+
+def _shown_line(page: Page) -> Locator:
+    return page.locator("#dialogue .line:not([hidden])")
+
+
+def _log_entries(page: Page, turn: int) -> Locator:
+    return page.locator(f'#log .turn[data-turn="{turn}"] .entry')
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_口上を1件ずつ送りスキップしてもターンを消費せずログに残る(
+    browser: Browser, fresh_url: str, viewport
+):
+    touch = VIEWPORTS[viewport]["touch"]
+    context = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        _start_session(page, fresh_url, touch)
+
+        # 口上が1件だけのターンは送りを待たずにコマンドを選べる
+        _press(_command(page, 11), touch)
+        expect(page.get_by_text("2ターン目", exact=True)).to_be_visible()
+        expect(_shown_line(page)).to_have_text("「香水をつけたよ」")
+        expect(_command(page, 1)).to_be_enabled()
+
+        # 未読の口上がある間はコマンドを選べず、ログも送った分だけ見える
+        _press(_command(page, 21), touch)
+        expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+        expect(_shown_line(page)).to_have_text("「いい香りだね」")
+        expect(_command(page, 1)).to_be_disabled()
+        entries = _log_entries(page, 2)
+        expect(entries.nth(0)).to_be_visible()
+        expect(entries.nth(1)).to_be_hidden()
+
+        _press(_shown_line(page), touch)
+        expect(_shown_line(page)).to_have_text("「照明オンにしたよ」")
+        expect(entries.nth(1)).to_be_visible()
+        expect(_command(page, 1)).to_be_enabled()
+        expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+
+        # 残りをまとめてスキップしても、スキップした口上はログで読める
+        _press(_command(page, 22), touch)
+        expect(page.get_by_text("4ターン目", exact=True)).to_be_visible()
+        expect(_shown_line(page)).to_have_text("「いい香りだね」")
+        _press(page.get_by_role("button", name="スキップ"), touch)
+        expect(_shown_line(page)).to_have_text("「BGMオンにしたよ」")
+        expect(_log_entries(page, 3)).to_have_count(3)
+        for entry in _log_entries(page, 3).all():
+            expect(entry).to_be_visible()
+        expect(page.get_by_role("button", name="スキップ")).to_be_hidden()
+        expect(_command(page, 1)).to_be_enabled()
+        expect(page.get_by_text("4ターン目", exact=True)).to_be_visible()
+        _assert_fits(page, VIEWPORTS[viewport]["width"])
+        assert problems == []
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("viewport", ["デスクトップPC"])
+def test_タイプライター表示は途中で全文を出し設定はブラウザごとに残る(
+    browser: Browser, fresh_url: str, viewport
+):
+    context = _new_context(browser, viewport)
+    other = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        page.clock.install()
+        _start_session(page, fresh_url, False)
+        page.get_by_text("設定", exact=True).click()
+        page.get_by_label("口上の表示").select_option("typewriter")
+        page.get_by_label("速度").select_option("slow")
+
+        # 遅い（毎秒15文字）では150ミリ秒で2文字まで出る
+        page.clock.pause_at(page.evaluate("Date.now()") + 60_000)
+        _command(page, 11).click()
+        expect(page.get_by_text("2ターン目", exact=True)).to_be_visible()
+        page.clock.run_for(150)
+        expect(_shown_line(page)).to_have_text("「香")
+        expect(_command(page, 1)).to_be_disabled()
+        _shown_line(page).click()
+        expect(_shown_line(page)).to_have_text("「香水をつけたよ」")
+        expect(_command(page, 1)).to_be_enabled()
+
+        # 速い（毎秒60文字）では90ミリ秒で5文字まで出る。全文を出したら次の操作で次の口上へ
+        page.get_by_text("設定", exact=True).click()
+        page.get_by_label("速度").select_option("fast")
+        _command(page, 21).click()
+        expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+        page.clock.run_for(90)
+        expect(_shown_line(page)).to_have_text("「いい香り")
+        _shown_line(page).click()
+        expect(_shown_line(page)).to_have_text("「いい香りだね」")
+        _shown_line(page).click()
+        page.clock.run_for(1000)
+        expect(_shown_line(page)).to_have_text("「照明オンにしたよ」")
+        expect(_command(page, 1)).to_be_enabled()
+        page.clock.resume()
+
+        # 再読み込みでは送りを再生せず、設定はこのブラウザにだけ残る
+        page.reload()
+        expect(_shown_line(page)).to_have_text("「照明オンにしたよ」")
+        expect(_command(page, 1)).to_be_enabled()
+        expect(page.get_by_label("口上の表示")).to_have_value("typewriter")
+        expect(page.get_by_label("速度")).to_have_value("fast")
+        second = other.new_page()
+        problems += _watch(second)
+        second.goto(fresh_url)
+        expect(second.get_by_label("口上の表示")).to_have_value("instant")
+        expect(second.get_by_label("速度")).to_have_value("normal")
+        assert problems == []
+    finally:
+        context.close()
+        other.close()
+
+
+@pytest.mark.parametrize("viewport", ["デスクトップPC"])
+def test_デバッグ表示で判定と補正の計算過程をログに出し設定はブラウザごとに残る(
+    browser: Browser, fresh_url: str, viewport
+):
+    context = _new_context(browser, viewport)
+    other = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        _start_session(page, fresh_url, False)
+        _command(page, 2).click()
+        expect(page.get_by_text("2ターン目", exact=True)).to_be_visible()
+        debug = page.locator("#log .entry .debug").last
+        expect(debug).to_be_hidden()
+
+        page.get_by_text("設定", exact=True).click()
+        page.get_by_label("デバッグ表示").check()
+        expect(debug).to_be_visible()
+        expect(debug).to_contain_text("成功条件 好感度30未満のため必ず失敗")
+        expect(debug).to_contain_text("コマンド実行力 20")
+
+        page.reload()
+        expect(page.locator("#log .entry .debug").last).to_be_visible()
+        second = other.new_page()
+        problems += _watch(second)
+        second.goto(fresh_url)
+        expect(second.get_by_text("2ターン目", exact=True)).to_be_visible()
+        expect(second.locator("#log .entry .debug").last).to_be_hidden()
         assert problems == []
     finally:
         context.close()

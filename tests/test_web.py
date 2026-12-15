@@ -386,8 +386,155 @@ def test_判定に失敗したコマンドは実行失敗としてターンを�
     response = client.post("/session/action/kiss")
 
     assert response.status_code == 200
-    assert "キス 失敗" in _section(response.text, "last-turn")
+    assert _log(response.text)[-1] == (
+        "1",
+        "キス 失敗",
+        "「……まだ、そういう気分じゃないの」",
+    )
     assert "2ターン目" in _section(response.text, "session-status")
+
+
+def _changes(html: str) -> list[list[tuple[str, str]]]:
+    """ログの各項目の増減を（色分けのクラス, 表示）の一覧で返す。"""
+    entries = re.findall(
+        r'<div class="entry[^"]*"[^>]*>(.*?)</div>', _section(html, "log"), re.DOTALL
+    )
+    return [
+        re.findall(r'<span class="change ?(up|down|)">(.*?)</span>', entry)
+        for entry in entries
+    ]
+
+
+def test_ログに自動実行と選択行動ごとの増減を符号と色分けで残す(tmp_path: Path):
+    client = _start_session(tmp_path)
+    client.post("/session/action/equip_perfume")
+    client.post("/session/action/talk")
+    client.post("/session/action/talk")
+
+    page = client.post("/session/action/kiss").text
+
+    assert _changes(page) == [
+        [("", "装着 香水")],
+        [("down", "体力 -1"), ("up", "ムード +10")],
+        [("down", "体力 -5"), ("up", "ムード +40"), ("up", "好感度 +5")],
+        [("down", "体力 -1"), ("up", "ムード +10")],
+        [("down", "体力 -5"), ("up", "ムード +20"), ("up", "好感度 +5")],
+        [("down", "体力 -1")],
+        [
+            ("down", "体力 -10"),
+            ("up", "好感度 +10"),
+            ("up", "潤滑 +0.0375"),
+            ("up", "M快感 +0.075"),
+            ("up", "M経験 +7.5"),
+        ],
+    ]
+
+
+def _debug(html: str) -> list[list[str]]:
+    """ログの各項目に含めるデバッグ表示の行を返す。"""
+    blocks = re.findall(
+        r'<ul class="debug">(.*?)</ul>', _section(html, "log"), re.DOTALL
+    )
+    return [re.findall(r"<li>(.*?)</li>", block) for block in blocks]
+
+
+def test_ログの各項目に判定条件と補正と計算過程をデバッグ表示として含める(
+    tmp_path: Path,
+):
+    client = _start_session(tmp_path)
+    client.post("/session/action/equip_perfume")
+
+    page = client.post("/session/action/kiss").text
+
+    debug = _debug(page)
+    assert len(debug) == 3
+    assert debug[0][1] == "成功条件 常に成功  コマンド実行力・実行難度 なし"
+    assert debug[1] == ["実行後のムード 30"]
+    assert debug[2][1:3] == [
+        "成功条件 ムード50以上かつ好感度30以上",
+        "コマンド実行力 20  実行難度 50",
+    ]
+    assert "ムード 直接 0  間接 0" in debug[2]
+
+
+def test_判定のないコマンドと自動実行のログには成否を表示しない(tmp_path: Path):
+    client = _start_session(tmp_path)
+    client.post("/session/action/equip_perfume")
+    client.post("/session/action/talk")
+    client.post("/session/action/talk")
+
+    page = client.post("/session/action/kiss").text
+
+    assert [command for _, command, _ in _log(page)] == [
+        "香水装着",
+        "【自動】香水",
+        "会話",
+        "【自動】香水",
+        "会話",
+        "【自動】香水",
+        "キス 成功",
+    ]
+
+
+def _lines(html: str) -> list[str]:
+    """最新の口上欄の口上を送る順に返す。"""
+    return re.findall(r'<p class="line"[^>]*>(.*?)</p>', _section(html, "dialogue"))
+
+
+def test_最新の口上欄に自動実行から選択行動まで発生順に口上を並べる(tmp_path: Path):
+    client = _start_session(tmp_path)
+    client.post("/session/action/equip_perfume")
+    client.post("/session/action/enable_bgm")
+
+    page = client.post("/session/action/talk").text
+
+    assert _lines(page) == [
+        "「いい香りだね」",
+        "「この曲、好きだな」",
+        "「ふふっ、そうなんだ」",
+    ]
+    assert _lines(client.get("/").text) == _lines(page)
+
+
+def _log(html: str) -> list[tuple[str, str, str]]:
+    """ログの（ターン, コマンド, 口上）を記録順に返す。"""
+    log = _section(html, "log")
+    entries = []
+    for turn, body in re.findall(
+        r'<li class="turn"[^>]*>\s*<h3>(\d+)ターン目</h3>(.*?)(?=<li class="turn"|</ol>)',
+        log,
+        re.DOTALL,
+    ):
+        entries += [
+            (turn, command, said)
+            for command, said in re.findall(
+                r'<p class="command">(.*?)</p>\s*<p class="said">(.*?)</p>', body
+            )
+        ]
+    return entries
+
+
+def test_ログにセッション開始からの全ターンを残し新しいセッションでは空になる(
+    tmp_path: Path,
+):
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+    client.post("/accept/akari1")
+    client.post("/save/1")
+    client.post("/session/start")
+    client.post("/session/action/equip_perfume")
+
+    page = client.post("/session/action/talk").text
+
+    assert _log(page) == [
+        ("1", "香水装着", "「香水をつけたよ」"),
+        ("2", "【自動】香水", "「いい香りだね」"),
+        ("2", "会話", "「ふふっ、そうなんだ」"),
+    ]
+    assert _log(client.get("/").text) == _log(page)
+    client.post("/session/finish")
+    client.post("/load/1")
+    assert _log(client.post("/session/start", follow_redirects=True).text) == []
 
 
 def test_行動せずに終了すると成果を表示し拠点で実施済みになる(tmp_path: Path):
