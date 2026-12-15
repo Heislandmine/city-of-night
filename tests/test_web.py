@@ -314,8 +314,12 @@ def test_再登場した人物の状態は受注前のHTMLと拒否の応答に�
     _assert_hides_private(rejected.text)
 
 
+# セッション画面のコマンドはHTMXで送信する
+HTMX = {"HX-Request": "true"}
+
+
 def _start_session(tmp_path: Path) -> TestClient:
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path), headers=HTMX)
     client.post("/new")
     client.post("/accept/akari1")
     client.post("/session/start")
@@ -598,7 +602,7 @@ def _log(html: str) -> list[tuple[str, str, str]]:
 def test_ログにセッション開始からの全ターンを残し新しいセッションでは空になる(
     tmp_path: Path,
 ):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path), headers=HTMX)
     client.post("/new")
     client.post("/accept/akari1")
     client.post("/save/1")
@@ -715,6 +719,24 @@ def test_強制終了の保存に失敗すると終了だけを選べ再試行�
     auto.rmdir()
     result = _section(client.post("/session/finish").text, "session-result")
     assert "体力 1/100" in _text(result)
+
+
+def test_HTMXを介さずに実行すると拠点へ転送し再読み込みでは再実行しない(
+    tmp_path: Path,
+):
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+    client.post("/accept/akari1")
+    client.post("/session/start")
+
+    response = client.post("/session/action/talk", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    page = client.get("/").text
+    assert "2ターン目" in _section(page, "session-status")
+    assert "data-play" not in page
+    assert "2ターン目" in _section(client.get("/").text, "session-status")
 
 
 def test_セッションがなければ終了も実行も実行不可になる(tmp_path: Path):

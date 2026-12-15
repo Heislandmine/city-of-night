@@ -92,8 +92,8 @@ def create_app(save_dir: Path) -> FastAPI:
         log.clear()
         return RedirectResponse("/", status_code=303)
 
-    @app.post("/session/action/{action_id}", response_class=HTMLResponse)
-    def act(request: Request, action_id: str) -> HTMLResponse:
+    @app.post("/session/action/{action_id}", response_model=None)
+    def act(request: Request, action_id: str) -> Response:
         game = shared.get("game")
         if game is None:
             return title_page(request)
@@ -108,6 +108,9 @@ def create_app(save_dir: Path) -> FastAPI:
         log.append(play_logged(session, item.name))
         if session.exhausted:
             return finish_page(request, game)
+        if "HX-Request" not in request.headers:
+            # HTMXの準備前の通常の送信は、再読み込みで再実行しないよう転送する
+            return RedirectResponse("/", status_code=303)
         return session_page(request, game, played=item.number)
 
     @app.post("/session/finish", response_class=HTMLResponse)

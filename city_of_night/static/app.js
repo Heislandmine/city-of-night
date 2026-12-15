@@ -98,8 +98,8 @@ document.addEventListener("keydown", (event) => {
 });
 
 // 送信した入力は消し、差し替え後の画面で入力中の番号とキーボードの選択を引き継ぐ。
-// HTMXの準備前に通常の送信で画面を読み込み直したときは、実行したコマンドを選び直す。
-let focusedNumber = document.getElementById("dialogue")?.dataset.play ?? null;
+// HTMXの準備前の通常の送信はサーバーが拠点へ転送するため、読み込み直した画面では送りを再生しない。
+let focusedNumber = null;
 document.addEventListener("htmx:beforeRequest", () => {
   digits = "";
   showNumber();
@@ -288,4 +288,3 @@ document.addEventListener("click", (event) => {
 document.addEventListener("htmx:afterSwap", applySettings);
 
 applySettings();
-startPlayback();
