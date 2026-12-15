@@ -739,6 +739,42 @@ def test_HTMXを介さずに実行すると拠点へ転送し再読み込みで�
     assert "2ターン目" in _section(client.get("/").text, "session-status")
 
 
+def test_HTMXを介さずに終了すると成果を1回だけ表示し再読み込みでは拠点に戻る(
+    tmp_path: Path,
+):
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+    client.post("/accept/akari1")
+    client.post("/session/start")
+    client.post("/session/action/talk")
+
+    response = client.post("/session/finish", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    result = client.get("/").text
+    assert "好感度 30 +5 35" in _text(_section(result, "session-result"))
+    reloaded = client.get("/").text
+    assert 'id="session-result"' not in reloaded
+    assert "本日のセッション 実施済み" in reloaded
+
+
+def test_HTMXを介さずに体力が尽きると成果を1回だけ表示する(tmp_path: Path):
+    saved = game.new_game(save_dir=tmp_path)
+    saved.update_person(saved.people["akari"].character, 3)
+    saved.autosave()
+    client = TestClient(create_app(tmp_path))
+    client.post("/accept/akari1")
+    client.post("/session/start")
+
+    response = client.post("/session/action/talk", follow_redirects=False)
+
+    assert response.status_code == 303
+    result = client.get("/").text
+    assert "体力が尽きたためセッションを終了しました" in result
+    assert 'id="session-result"' not in client.get("/").text
+
+
 def test_セッションがなければ終了も実行も実行不可になる(tmp_path: Path):
     client = TestClient(create_app(tmp_path))
     client.post("/new")
@@ -785,6 +821,22 @@ def test_翌日へ進むと日付と契約中の対象者の体力回復を表�
     assert "2日目" in home
     assert "残り日数 2" in home
     assert "体力 100/100" in _text(_section(home, "contract"))
+
+
+def test_翌日へは拠点へ転送して結果を1回だけ表示し再読み込みで日付を進めない(
+    tmp_path: Path,
+):
+    client = _with_akari(tmp_path, 60)
+
+    response = client.post("/next-day", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    result = client.get("/").text
+    assert "2日目になりました" in _section(result, "day-result")
+    reloaded = client.get("/").text
+    assert 'id="day-result"' not in reloaded
+    assert "2日目" in reloaded
 
 
 def test_全達成で任意精算すると目標別の報酬と後続依頼の解放を表示する(tmp_path: Path):
@@ -848,6 +900,23 @@ def test_未達成の目標があれば達成分だけ支払い後続依頼は�
     assert f"支払額 {payment} G" in result
     assert "新しい依頼" not in result
     assert "初めての朗読" not in _section(client.get("/").text, "requests")
+
+
+def test_精算は拠点へ転送して結果を1回だけ表示し再読み込みで再精算しない(
+    tmp_path: Path,
+):
+    client = _with_akari(tmp_path, 100, affection=40, level=1)
+
+    response = client.post("/settle", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    result = client.get("/").text
+    assert "支払額 300 G" in _text(_section(result, "settlement"))
+    reloaded = client.get("/").text
+    assert 'id="settlement"' not in reloaded
+    assert "所持金 300" in reloaded
+    assert "契約中の依頼 なし" in reloaded
 
 
 def test_最終日に翌日へ進むと自動精算して結果を表示する(tmp_path: Path):
