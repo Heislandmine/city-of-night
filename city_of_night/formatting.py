@@ -138,18 +138,33 @@ def detail_lines(details: TurnDetails) -> list[str]:
     return lines
 
 
-def _change(label: str, old: float, new: float, prefix: str = "") -> Iterator[str]:
+@dataclass(frozen=True)
+class ResultRow:
+    """終了結果の1項目。direction は増加が up、減少が down。"""
+
+    label: str
+    before: str
+    change: str
+    after: str
+    direction: str
+
+
+def _change(
+    label: str, old: float, new: float, prefix: str = ""
+) -> Iterator[ResultRow]:
     if new == old:
         return
-    sign = "+" if new > old else ""
-    yield (
-        f"{label}  {prefix}{number(old)}  {sign}{number(new - old)}  {prefix}{number(new)}"
+    yield ResultRow(
+        label,
+        f"{prefix}{number(old)}",
+        signed(new - old),
+        f"{prefix}{number(new)}",
+        "up" if new > old else "down",
     )
 
 
-def result_lines(before: Character, after: Character) -> Iterator[str]:
-    yield ("【終了結果】")
-    yield ("変更なし" if before == after else "項目  開始時  増減  確定後")
+def result_rows(before: Character, after: Character) -> Iterator[ResultRow]:
+    """セッションの終了で変化した項目を、開始時・増減・確定後の値で返す。"""
     yield from _change("好感度", before.affection, after.affection)
     for part, value in before.experience.items():
         yield from _change(f"{part}経験", value, after.experience[part])
@@ -162,3 +177,10 @@ def result_lines(before: Character, after: Character) -> Iterator[str]:
         yield from _change(
             "キスの必要ムード", old_condition.difficulty, new_condition.difficulty
         )
+
+
+def result_lines(before: Character, after: Character) -> Iterator[str]:
+    yield ("【終了結果】")
+    yield ("変更なし" if before == after else "項目  開始時  増減  確定後")
+    for row in result_rows(before, after):
+        yield f"{row.label}  {row.before}  {row.change}  {row.after}"

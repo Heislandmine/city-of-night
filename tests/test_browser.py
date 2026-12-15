@@ -577,6 +577,178 @@ def test_デバッグ表示で判定と補正の計算過程をログに出し�
         other.close()
 
 
+FONT_SIZES = {"小": "14px", "中": "16px", "大": "20px"}
+
+
+@pytest.mark.parametrize("viewport", ["デスクトップPC"])
+def test_文字サイズを3段階から選ぶと全画面に反映され設定はブラウザごとに残る(
+    browser: Browser, fresh_url: str, viewport
+):
+    context = _new_context(browser, viewport)
+    other = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        page.goto(f"{fresh_url}/title")
+        root = page.locator("html")
+        expect(root).to_have_css("font-size", FONT_SIZES["中"])
+
+        page.get_by_text("設定", exact=True).click()
+        size = page.get_by_label("文字サイズ")
+        for label, pixels in FONT_SIZES.items():
+            size.select_option(label=label)
+            expect(root).to_have_css("font-size", pixels)
+
+        page.reload()
+        expect(root).to_have_css("font-size", FONT_SIZES["大"])
+        page.get_by_role("button", name="新規開始").click()
+        expect(page.get_by_role("heading", name="拠点")).to_be_visible()
+        expect(root).to_have_css("font-size", FONT_SIZES["大"])
+        page.get_by_text("設定", exact=True).click()
+        expect(page.get_by_label("文字サイズ")).to_have_value("large")
+        _accept(page, "夜景の下見", False)
+        page.get_by_role("button", name="セッション開始").click()
+        expect(page.get_by_text("1ターン目", exact=True)).to_be_visible()
+        expect(root).to_have_css("font-size", FONT_SIZES["大"])
+
+        second = other.new_page()
+        problems += _watch(second)
+        second.goto(fresh_url)
+        expect(second.get_by_text("1ターン目", exact=True)).to_be_visible()
+        expect(second.locator("html")).to_have_css("font-size", FONT_SIZES["中"])
+        assert problems == []
+    finally:
+        context.close()
+        other.close()
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_詳細欄の開閉はコマンド実行と再読込の後も残り別のブラウザでは閉じている(
+    browser: Browser, fresh_url: str, viewport
+):
+    touch = VIEWPORTS[viewport]["touch"]
+    context = _new_context(browser, viewport)
+    other = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        _start_session(page, fresh_url, touch)
+        parts = page.locator("#details table")
+        expect(parts).to_be_hidden()
+
+        _press(page.get_by_text("詳細", exact=True), touch)
+        expect(parts).to_be_visible()
+        _press(_command(page, 1), touch)
+        expect(page.get_by_text("2ターン目", exact=True)).to_be_visible()
+        expect(page.locator("#details table")).to_be_visible()
+        page.reload()
+        expect(page.locator("#details table")).to_be_visible()
+
+        second = other.new_page()
+        problems += _watch(second)
+        second.goto(fresh_url)
+        expect(second.get_by_text("2ターン目", exact=True)).to_be_visible()
+        expect(second.locator("#details table")).to_be_hidden()
+
+        _press(page.get_by_text("詳細", exact=True), touch)
+        expect(page.locator("#details table")).to_be_hidden()
+        page.reload()
+        expect(page.get_by_text("2ターン目", exact=True)).to_be_visible()
+        expect(page.locator("#details table")).to_be_hidden()
+        assert problems == []
+    finally:
+        context.close()
+        other.close()
+
+
+def _play(page: Page, number: int, touch: bool) -> None:
+    """コマンドを実行し、口上の送りが始まれば残りをスキップする。"""
+    turn = page.locator("#session-status li").first.inner_text()
+    _press(_command(page, number), touch)
+    expect(page.locator("#session-status li").first).not_to_have_text(turn)
+    skip = page.locator("#dialogue-skip")
+    if skip.is_visible():
+        _press(skip, touch)
+    expect(_command(page, 31)).to_be_enabled()
+
+
+def _open_settings(page: Page, touch: bool) -> None:
+    _press(page.get_by_text("設定", exact=True), touch)
+    expect(page.get_by_label("文字サイズ")).to_be_visible()
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_最大の文字サイズで詳細や設定を開き長いログを残しても全画面がはみ出さない(
+    browser: Browser, fresh_url: str, viewport
+):
+    size = VIEWPORTS[viewport]
+    width, touch = size["width"], size["touch"]
+    context = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(f"{fresh_url}/title")
+        _open_settings(page, touch)
+        page.get_by_label("文字サイズ").select_option(label="大")
+        _assert_fits(page, width)
+
+        _press(page.get_by_role("button", name="新規開始"), touch)
+        _open_settings(page, touch)
+        offer = page.locator("#requests").get_by_role("listitem").first
+        _press(offer.locator("summary"), touch)
+        expect(offer.get_by_role("button", name="受注")).to_be_visible()
+        _assert_fits(page, width)
+
+        _press(offer.get_by_role("button", name="受注"), touch)
+        expect(page.locator("#contract")).to_be_visible()
+        _press(page.get_by_role("button", name="セッション開始"), touch)
+        _press(page.get_by_text("詳細", exact=True), touch)
+        _open_settings(page, touch)
+        for number in [11, 12, 21, 22, 1, 2, 1, 2, 12, 22]:
+            _play(page, number, touch)
+        expect(page.get_by_text("11ターン目", exact=True)).to_be_visible()
+        _assert_fits(page, width)
+
+        _press(_command(page, 31), touch)
+        expect(page.locator("#session-result")).to_be_visible()
+        _assert_fits(page, width)
+        _press(page.get_by_role("link", name="拠点へ戻る"), touch)
+        expect(page.get_by_text("本日のセッション 実施済み")).to_be_visible()
+        _assert_fits(page, width)
+        _next_day(page, touch)
+        _assert_fits(page, width)
+        _press(page.get_by_role("link", name="拠点へ戻る"), touch)
+        expect(page.get_by_text("本日のセッション 未実施")).to_be_visible()
+        _press(page.get_by_role("button", name="精算"), touch)
+        expect(page.get_by_role("heading", name="精算結果")).to_be_visible()
+        _assert_fits(page, width)
+        assert problems == []
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_横画面のスマートフォンでもはみ出さずタップでコマンドを実行できる(
+    playwright: Playwright, fresh_url: str, engine
+):
+    browser = getattr(playwright, engine).launch()
+    context = browser.new_context(
+        viewport={"width": 844, "height": 390}, has_touch=True
+    )
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        _start_session(page, fresh_url, True)
+        _play(page, 1, True)
+        expect(page.get_by_text("2ターン目", exact=True)).to_be_visible()
+        _assert_fits(page, 844)
+        assert problems == []
+    finally:
+        context.close()
+        browser.close()
+
+
 def _accept(page: Page, title: str, touch: bool) -> None:
     offer = page.locator("#requests").get_by_role("listitem").filter(has_text=title)
     _press(offer.get_by_text(title, exact=True), touch)
