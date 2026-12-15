@@ -13,15 +13,29 @@
 <li>環境 {{ session.environment | sort | join("・") or "なし" }}</li>
 </ul>
 </section>
-{% if turn %}
-<section id="last-turn" class="last-turn">
-<h2>直前のターン</h2>
-<ul>
-{% for auto in turn.automatic %}<li>【自動】{{ auto.name }} {{ auto.line }}</li>
-{% endfor %}<li>{{ turn.action.name }} {{ "成功" if turn.action.success else "失敗" }} {{ turn.line }}</li>
-</ul>
+{# 実行直後で口上が複数あれば、最初の口上から送る。それ以外は最後の口上だけを見せる #}
+{% set waiting = played is not none and log and log[-1].entries | length > 1 %}
+{% if log %}
+<section id="dialogue" class="dialogue" data-turn="{{ log[-1].number }}"{% if played is not none %} data-play="{{ played }}"{% endif %} tabindex="-1" aria-live="polite">
+<h2>口上</h2>
+{% for entry in log[-1].entries %}<p class="line"{% if (waiting and not loop.first) or (not waiting and not loop.last) %} hidden{% endif %}>{{ entry.line }}</p>
+{% endfor %}<p id="dialogue-controls" class="dialogue-controls"{% if not waiting %} hidden{% endif %}><span class="dialogue-hint">▼ クリック・タップ・Enterで次へ</span> <button type="button" id="dialogue-skip">スキップ</button></p>
 </section>
 {% endif %}
+<section id="log" class="log">
+<h2>ログ</h2>
+<ol>
+{% for turn in log %}{% set latest = loop.last %}<li class="turn" data-turn="{{ turn.number }}">
+<h3>{{ turn.number }}ターン目</h3>
+{% for entry in turn.entries %}<div class="entry {{ 'auto' if entry.automatic else 'action' }}"{% if waiting and latest and not loop.first %} hidden{% endif %}>
+<p class="command">{{ '【自動】' if entry.automatic }}{{ entry.command }}{% if entry.outcome %} {{ entry.outcome }}{% endif %}</p>
+<p class="said">{{ entry.line }}</p>
+<p class="changes">{% for change in entry.changes %}<span class="change {{ change.direction }}">{{ change.text }}</span>{% if not loop.last %} {% endif %}{% else %}変化なし{% endfor %}</p>
+<ul class="debug">{% for line in entry.debug %}<li>{{ line }}</li>{% endfor %}</ul>
+</div>
+{% endfor %}</li>
+{% endfor %}</ol>
+</section>
 {% if notice %}<p class="message" role="alert">{{ notice }}</p>{% endif %}
 <section id="commands" class="commands">
 <h2>コマンド</h2>
@@ -31,10 +45,16 @@
 <ul>
 {% for item in category.items %}
 {% set path = '/session/finish' if item.action_id == 'finish' else '/session/action/' ~ item.action_id %}
-<li><form method="post" action="{{ path }}" hx-post="{{ path }}" hx-target="#screen" hx-select="#screen" hx-swap="outerHTML"{% if item.action_id == 'finish' and not session.exhausted %} data-confirm="セッションを終了しますか？"{% endif %}><button type="submit" data-number="{{ item.number }}">{{ item.number }} {{ item.name }}</button></form></li>
+<li><form method="post" action="{{ path }}" hx-post="{{ path }}" hx-target="#screen" hx-select="#screen" hx-swap="outerHTML"{% if item.action_id == 'finish' and not session.exhausted %} data-confirm="セッションを終了しますか？"{% endif %}><button type="submit" data-number="{{ item.number }}"{% if waiting %} disabled{% endif %}>{{ item.number }} {{ item.name }}</button></form></li>
 {% endfor %}
 </ul>
 {% endfor %}
 </section>
+<details id="settings" class="settings">
+<summary>設定</summary>
+<p><label for="setting-mode">口上の表示</label> <select id="setting-mode"><option value="instant">即時</option><option value="typewriter">タイプライター</option></select></p>
+<p><label for="setting-speed">速度</label> <select id="setting-speed"><option value="slow">遅い</option><option value="normal" selected>普通</option><option value="fast">速い</option></select></p>
+<p><label><input type="checkbox" id="setting-debug"> デバッグ表示</label></p>
+</details>
 </main>
 {% endblock %}

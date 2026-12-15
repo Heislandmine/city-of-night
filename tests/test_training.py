@@ -53,6 +53,22 @@ def test_自動実行は選択した行動の成否を問わず個別に体力�
     assert session.stamina == 95
 
 
+def test_各自動実行は実行後の体力を返す():
+    g = game.new_game()
+    g.accept_request("akari1")
+    session = g.start_session()
+    session.play_turn("香水装着")
+    session.play_turn("BGMオン")
+    session.stamina_changes = {"perfume": -3, "bgm": -2}
+
+    response = session.play_turn("会話")
+
+    assert [(a.name, a.stamina_after) for a in response.automatic] == [
+        ("香水", 96),
+        ("BGM", 94),
+    ]
+
+
 def test_自動実行の消費で体力0になっても選択した行動が失敗すれば続行できる():
     g = game.new_game()
     g.accept_request("akari1")

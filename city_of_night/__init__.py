@@ -111,6 +111,8 @@ class AutomaticResponse:
     command_id: str
     line: str
     mood_after: float
+    # 体力を扱わない単体セッションでは None
+    stamina_after: int | None = None
 
 
 @dataclass(frozen=True)
@@ -317,7 +319,9 @@ class Session:
     def _execute_auto(self, item: _AutomaticCommand) -> AutomaticResponse:
         self.mood = min(100, self.mood + item.mood)
         self._change_stamina(item.command_id)
-        return AutomaticResponse(item.name, item.command_id, item.line, self.mood)
+        return AutomaticResponse(
+            item.name, item.command_id, item.line, self.mood, self.stamina
+        )
 
     def _switch(self, action: ActionRecord, switch: _AutomaticCommand) -> Response:
         if switch in _ENVIRONMENT:

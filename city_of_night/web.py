@@ -6,9 +6,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import Response as TurnResponse
 from .commands import FINISH, command_menu, find_item
-from .formatting import number, result_lines
+from .formatting import LogTurn, number, play_logged, result_lines
 from .game import Game, Slot, has_save, load_game, new_game, saved_slots
 
 _PACKAGE = Path(__file__).parent
@@ -24,8 +23,8 @@ def create_app(save_dir: Path) -> FastAPI:
     templates.env.globals["zip"] = zip
     # 全端末で共有する進行中のゲーム
     shared: dict[str, Game] = {}
-    # 直前のターンの応答。口上とログの扱いは今後の工程で広げる
-    turns: list[TurnResponse] = []
+    # 進行中のセッションの行動ログ。全端末で共有し、セッションの開始時に空にする
+    log: list[LogTurn] = []
     if has_save(save_dir):
         shared["game"] = load_game(save_dir)
 
@@ -56,8 +55,14 @@ def create_app(save_dir: Path) -> FastAPI:
         return home_page(request, game)
 
     def session_page(
-        request: Request, game: Game, message: str | None = None, status: int = 200
+        request: Request,
+        game: Game,
+        message: str | None = None,
+        status: int = 200,
+        *,
+        played: int | None = None,
     ) -> HTMLResponse:
+        """played は実行直後のコマンドの番号。そのターンの口上を送りで見せる。"""
         session = game.session
         assert session is not None
         return templates.TemplateResponse(
@@ -66,8 +71,9 @@ def create_app(save_dir: Path) -> FastAPI:
             {
                 "session": session,
                 "menu": command_menu(session),
-                "turn": turns[-1] if turns else None,
+                "log": log,
                 "notice": message,
+                "played": played,
             },
             status_code=status,
         )
@@ -81,7 +87,7 @@ def create_app(save_dir: Path) -> FastAPI:
             game.start_session()
         except ValueError as error:
             return home_page(request, game, f"開始できません：{error}", 409)
-        turns.clear()
+        log.clear()
         return RedirectResponse("/", status_code=303)
 
     @app.post("/session/action/{action_id}", response_class=HTMLResponse)
@@ -97,10 +103,10 @@ def create_app(save_dir: Path) -> FastAPI:
         if item is None or item.action_id == FINISH:
             message = "実行できません：現在は選べないコマンドです"
             return session_page(request, game, message, 409)
-        turns[:] = [session.play_turn(item.name)]
+        log.append(play_logged(session, item.name))
         if session.exhausted:
             return finish_page(request, game)
-        return session_page(request, game)
+        return session_page(request, game, played=item.number)
 
     @app.post("/session/finish", response_class=HTMLResponse)
     def finish(request: Request) -> HTMLResponse:
@@ -123,7 +129,7 @@ def create_app(save_dir: Path) -> FastAPI:
         except OSError:
             message = "自動保存に失敗しました。もう一度終了してください"
             return session_page(request, game, message, 503)
-        turns.clear()
+        log.clear()
         return templates.TemplateResponse(
             request,
             "result.html",

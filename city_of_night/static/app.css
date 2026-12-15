@@ -5,6 +5,8 @@
   --border: #4a4d52;
   --surface: #2b2d31;
   --accent: #8fb8d8;
+  --increase: #8fcf9a;
+  --decrease: #e0908a;
 }
 
 *,
@@ -121,7 +123,12 @@ button {
   cursor: pointer;
 }
 
-button:hover,
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button:hover:not(:disabled),
 button:focus-visible {
   border-color: var(--accent);
   outline: none;
@@ -213,11 +220,64 @@ nav {
   margin-bottom: 1rem;
 }
 
-.last-turn {
+.dialogue,
+.log {
   margin: 0 0 1rem;
+  overflow-wrap: anywhere;
 }
 
-.last-turn ul,
+.log h3 {
+  margin: 0.5rem 0 0;
+  color: var(--accent);
+  font-size: 1rem;
+  font-weight: normal;
+}
+
+.log p {
+  margin: 0;
+}
+
+.log .entry {
+  padding: 0.25rem 0;
+  border-bottom: 1px dotted var(--border);
+}
+
+.change.up {
+  color: var(--increase);
+}
+
+.change.down {
+  color: var(--decrease);
+}
+
+.dialogue .line {
+  margin: 0;
+  min-height: 1.6em;
+}
+
+.dialogue-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0.25rem 0 0;
+}
+
+.dialogue-controls[hidden] {
+  display: none;
+}
+
+.dialogue-hint {
+  color: var(--accent);
+  font-size: 0.875rem;
+}
+
+.log ol {
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.log ol,
 .result-lines {
   margin: 0;
   padding: 0;
@@ -268,4 +328,61 @@ nav {
 
 .session-result {
   max-width: 32rem;
+}
+
+.dialogue[tabindex]:focus {
+  outline: none;
+}
+
+.dialogue:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.debug {
+  display: none;
+  margin: 0.25rem 0 0;
+  padding: 0 0 0 1rem;
+  color: var(--accent);
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  list-style: none;
+}
+
+[data-debug="on"] .debug {
+  display: block;
+}
+
+.settings {
+  margin-top: 1rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+
+.settings summary {
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.settings p {
+  margin: 0.5rem 0;
+}
+
+.settings select {
+  min-height: 2rem;
+  font: inherit;
+}
+
+.settings label:has(input[type="checkbox"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+
+.settings input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
 }
