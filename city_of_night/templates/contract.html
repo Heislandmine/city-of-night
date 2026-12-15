@@ -1,0 +1,17 @@
+{% from "requests.html" import goal_label %}
+<section id="contract" class="contract">
+<h2>契約中の依頼</h2>
+<p>{{ contract.offer.title }}（{{ contract.offer.profile.name }}）</p>
+<ul class="status">
+<li>体力 {{ contract.stamina }}/{{ contract.max_stamina }}</li>
+<li>好感度 {{ contract.affection | number }}</li>
+</ul>
+<ul class="status">
+{% for name, level in contract.ability_levels.items() %}<li>{{ name }} Lv{{ level }}</li>
+{% endfor %}
+</ul>
+<ul class="goals">
+{% for goal, achieved in zip(contract.offer.goals, contract.achieved) %}<li>{{ goal_label(goal) }} {{ "達成" if achieved else "未達成" }}</li>
+{% endfor %}
+</ul>
+</section>

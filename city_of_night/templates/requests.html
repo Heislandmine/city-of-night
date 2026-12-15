@@ -1,0 +1,24 @@
+{% macro goal_label(goal) -%}
+{% if goal.stat == "affection" %}好感度 {{ goal.target }}以上{% else %}{{ goal.stat }}アビリティ Lv{{ goal.target }}以上{% endif %}
+{%- endmacro %}
+<section id="requests" class="requests">
+<h2>依頼一覧</h2>
+<ul>
+{% for offer in offers if not contract or offer.id != contract.offer.id %}
+<li>
+<details>
+<summary>{{ offer.title }}</summary>
+<p>{{ offer.description }}</p>
+<p>{{ offer.profile.name }} {{ offer.profile.age }}歳 {{ offer.profile.job }}<br>{{ offer.profile.intro }}</p>
+<p>契約期間 {{ offer.days }}日</p>
+<ul class="goals">
+{% for goal in offer.goals %}<li>{{ goal_label(goal) }} {{ goal.reward }} G</li>
+{% endfor %}
+</ul>
+{% if offer.bonus %}<p>全達成ボーナス {{ offer.bonus }} G</p>{% endif %}
+{% if not contract %}<form method="post" action="/accept/{{ offer.id }}"><button type="submit">受注</button></form>{% endif %}
+</details>
+</li>
+{% endfor %}
+</ul>
+</section>
