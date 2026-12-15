@@ -40,6 +40,46 @@ def test_タイトル画面が参照する静的ファイルを配信する(
     assert response.content
 
 
+ROOT = "/city-of-night"
+
+
+@pytest.mark.parametrize(
+    "path", ["/static/htmx.min.js", "/static/app.js", "/static/app.css"]
+)
+def test_公開パスを指定すると静的ファイルを接頭辞付きで参照し接頭辞なしでも配信する(
+    tmp_path: Path, path
+):
+    client = TestClient(create_app(tmp_path, root_path=ROOT))
+    page = client.get("/").text
+    assert f'"{ROOT}{path}"' in page
+    assert f'"{path}"' not in page
+    assert client.get(path).status_code == 200
+    assert client.get(ROOT + path).status_code == 200
+
+
+def test_公開パスを指定すると新規開始後に接頭辞付きの拠点へ転送する(tmp_path: Path):
+    client = TestClient(create_app(tmp_path, root_path=ROOT))
+    response = client.post("/new", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{ROOT}/"
+
+
+def test_公開パスを指定すると各画面のURLがすべて接頭辞付きになる(tmp_path: Path):
+    client = TestClient(create_app(tmp_path, root_path=ROOT))
+    pages = {"新規開始後の拠点": client.post("/new").text}
+    pages["タイトル"] = client.get("/title").text
+    pages["保存枠"] = client.post("/save/1", headers={"HX-Request": "true"}).text
+    pages["受注後の拠点"] = client.post("/accept/akari1").text
+    pages["セッション"] = client.post("/session/start").text
+    pages["成果"] = client.post("/session/finish").text
+    pages["翌日"] = client.post("/next-day").text
+    pages["精算結果"] = client.post("/settle").text
+    for name, html in pages.items():
+        urls = re.findall(r'(?:href|src|action|hx-get|hx-post)="(/[^"]*)"', html)
+        assert urls, name
+        assert [url for url in urls if not url.startswith(ROOT + "/")] == [], name
+
+
 @pytest.mark.parametrize(
     ("argv", "host", "port"),
     [
@@ -59,6 +99,16 @@ def test_webオプションで指定した待受先にサーバーを起動す�
     assert isinstance(app, FastAPI)
     assert options["host"] == host
     assert options["port"] == port
+
+
+def test_webオプションで公開パスを指定すると接頭辞付きのURLを返すサーバーを起動する(
+    monkeypatch, tmp_path: Path
+):
+    calls = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: calls.append(app))
+    main(["--web", "--save-dir", str(tmp_path), "--root-path", ROOT])
+    [app] = calls
+    assert f'"{ROOT}/static/app.css"' in TestClient(app).get("/").text
 
 
 def test_保存がなければタイトルから新規開始して拠点に入る(tmp_path: Path):

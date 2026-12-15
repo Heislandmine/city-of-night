@@ -14,5 +14,5 @@
 {% for goal, achieved in zip(contract.offer.goals, contract.achieved) %}<li>{{ goal_label(goal) }} {{ "達成" if achieved else "未達成" }}</li>
 {% endfor %}
 </ul>
-<form method="post" action="/settle" data-confirm="{{ "この依頼を精算しますか？" if false not in contract.achieved else "未達成の目標があります。この依頼を精算しますか？" }}"><button type="submit">精算</button></form>
+<form method="post" action="{{ root }}/settle" data-confirm="{{ "この依頼を精算しますか？" if false not in contract.achieved else "未達成の目標があります。この依頼を精算しますか？" }}"><button type="submit">精算</button></form>
 </section>

@@ -8,6 +8,7 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import (
@@ -53,13 +54,13 @@ def _wait_until_ready(url: str, server: subprocess.Popen[bytes], log: Path) -> N
 
 
 @contextmanager
-def _serve(workdir: Path) -> Iterator[str]:
+def _serve(workdir: Path, *options: str) -> Iterator[str]:
     port = _free_port()
     log = workdir / "server.log"
     with log.open("wb") as output:
         server = subprocess.Popen(
             [sys.executable, "-X", "utf8", "-m", "city_of_night", "--web"]
-            + ["--port", str(port)],
+            + ["--port", str(port), *options],
             cwd=workdir,
             env={**os.environ, "PYTHONPATH": str(ROOT)},
             stdout=output,
@@ -670,6 +671,34 @@ def _play(page: Page, number: int, touch: bool) -> None:
     if skip.is_visible():
         _press(skip, touch)
     expect(_command(page, 31)).to_be_enabled()
+
+
+@pytest.mark.parametrize("viewport", ["デスクトップPC"])
+def test_公開パスを指定すると接頭辞付きのURLだけで新規開始からセッションと保存まで操作できる(
+    browser: Browser, tmp_path: Path, viewport
+):
+    root = "/city-of-night"
+    with _serve(tmp_path, "--root-path", root) as server:
+        context = _new_context(browser, viewport)
+        try:
+            page = context.new_page()
+            problems = _watch(page)
+            paths: list[str] = []
+            page.on("request", lambda request: paths.append(urlsplit(request.url).path))
+            _start_session(page, f"{server}{root}/", False)
+            _play(page, 2, False)
+            page.once("dialog", lambda dialog: dialog.accept())
+            _press(_command(page, 31), False)
+            expect(page.get_by_role("heading", name="セッション結果")).to_be_visible()
+            _press(page.get_by_role("link", name="拠点へ戻る"), False)
+            expect(page.get_by_text("本日のセッション 実施済み")).to_be_visible()
+            _press(_slot(page, "枠1").get_by_role("button", name="保存"), False)
+            expect(page.get_by_role("status")).to_have_text("枠1に保存しました")
+            assert paths
+            assert [path for path in paths if not path.startswith(root + "/")] == []
+            assert problems == []
+        finally:
+            context.close()
 
 
 def _open_settings(page: Page, touch: bool) -> None:
