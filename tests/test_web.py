@@ -1,4 +1,7 @@
+import re
+from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 import uvicorn
@@ -158,3 +161,152 @@ def test_web版はsave_dirの保存先を使い旧save_jsonを変更しない(
 
     assert "1日目" in TestClient(create_app(tmp_path / "web-saves")).get("/").text
     assert (tmp_path / "save.json").read_text(encoding="utf8") == '{"old": true}'
+
+
+def _section(html: str, section_id: str) -> str:
+    match = re.search(rf'<section id="{section_id}".*?</section>', html, re.DOTALL)
+    assert match is not None, f"#{section_id} がない"
+    return match.group()
+
+
+def test_拠点に初期3候補と受注前に公開する項目を表示する(tmp_path: Path):
+    client = TestClient(create_app(tmp_path))
+
+    requests = _section(client.post("/new").text, "requests")
+
+    for title in ["初めての朗読", "夜景の下見", "音合わせ"]:
+        assert f"<summary>{title}</summary>" in requests
+    assert requests.count("<details") == 3
+    for text in [
+        "初めての朗読に向けてアカリと信頼を築く。",
+        "アカリ 24歳 書店員",
+        "休日は朗読会に通う。",
+        "契約期間 3日",
+        "好感度 40以上 100 G",
+        "Mアビリティ Lv1以上 150 G",
+        "全達成ボーナス 50 G",
+    ]:
+        assert text in requests
+
+
+def test_受注すると契約中の対象者の状態と目標の達成状況を表示する(tmp_path: Path):
+    saved = game.new_game(save_dir=tmp_path)
+    akari = saved.people["akari"]
+    saved.update_person(replace(akari.character, affection=45.5), 72)
+    saved.autosave()
+    client = TestClient(create_app(tmp_path))
+
+    response = client.post("/accept/akari1")
+
+    assert response.status_code == 200
+    assert response.url.path == "/"
+    assert "契約中の依頼 初めての朗読" in response.text
+    assert "残り日数 3" in response.text
+    contract = _section(response.text, "contract")
+    for text in [
+        "体力 72/100",
+        "好感度 45.5",
+        "B Lv0",
+        "M Lv0",
+        "好感度 40以上 達成",
+        "Mアビリティ Lv1以上 未達成",
+    ]:
+        assert text in contract
+
+
+def test_受注を自動保存し再起動後も契約が続く(tmp_path: Path):
+    TestClient(create_app(tmp_path)).post("/new")
+    TestClient(create_app(tmp_path)).post("/accept/mio1")
+
+    page = TestClient(create_app(tmp_path)).get("/").text
+
+    assert "契約中の依頼 音合わせ" in page
+    assert "体力 90/90" in _section(page, "contract")
+
+
+@pytest.mark.parametrize(
+    ("request_id", "reason"),
+    [("rei1", "すでに契約中です"), ("akari1", "すでに契約中です")],
+)
+def test_契約中に受注すると拒否し契約は変わらない(tmp_path: Path, request_id, reason):
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+    client.post("/accept/akari1")
+
+    response = client.post(f"/accept/{request_id}")
+
+    assert response.status_code == 409
+    assert f"受注できません：{reason}" in response.text
+    assert "契約中の依頼 初めての朗読" in client.get("/").text
+
+
+@pytest.mark.parametrize("request_id", ["akari2", "unknown"])
+def test_候補にない依頼は受注できない(tmp_path: Path, request_id):
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+
+    response = client.post(f"/accept/{request_id}")
+
+    assert response.status_code == 409
+    assert "受注できません：候補にない依頼です" in response.text
+    assert "契約中の依頼 なし" in client.get("/").text
+
+
+def test_受注の自動保存に失敗すると受注前に戻り再試行できる(tmp_path: Path):
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+    auto = tmp_path / "auto.json"
+    auto.unlink()
+    auto.mkdir()
+
+    response = client.post("/accept/akari1")
+
+    assert response.status_code == 503
+    assert "自動保存に失敗しました。もう一度受注してください" in response.text
+    assert "契約中の依頼 なし" in client.get("/").text
+
+    auto.rmdir()
+    retried = client.post("/accept/akari1")
+
+    assert "契約中の依頼 初めての朗読" in retried.text
+    assert "契約中の依頼 初めての朗読" in TestClient(create_app(tmp_path)).get("/").text
+
+
+def test_契約中は受注ボタンを出さず契約中の依頼を候補から除く(tmp_path: Path):
+    client = TestClient(create_app(tmp_path))
+    before = _section(client.post("/new").text, "requests")
+    for request_id in ["akari1", "rei1", "mio1"]:
+        assert f'action="/accept/{request_id}"' in before
+
+    after = _section(client.post("/accept/akari1").text, "requests")
+
+    assert "/accept/" not in after
+    assert "初めての朗読" not in after
+    assert "<summary>夜景の下見</summary>" in after
+    assert "<summary>音合わせ</summary>" in after
+
+
+def _assert_hides_private(html: str) -> None:
+    """受注前の応答に、育成で変わる状態と達成状況が含まれないことを確かめる。"""
+    assert 'id="contract"' not in html
+    for text in ["体力", "52.25", "63", "Lv1 ", "B Lv", "未達成"]:
+        assert text not in html
+
+
+def test_再登場した人物の状態は受注前のHTMLと拒否の応答に含めない(tmp_path: Path):
+    saved = game.new_game(save_dir=tmp_path)
+    akari = saved.people["akari"].character
+    levels = MappingProxyType({**akari.ability_levels, "M": 1})
+    saved.update_person(replace(akari, affection=52.25, ability_levels=levels), 63)
+    saved.accept_request("akari1")
+    assert saved.settle().completed
+    client = TestClient(create_app(tmp_path))
+
+    page = client.get("/").text
+    rejected = client.post("/accept/akari3")
+
+    assert "<summary>二人で読む物語</summary>" in page
+    assert "アカリ 24歳 書店員" in page
+    _assert_hides_private(page)
+    assert rejected.status_code == 409
+    _assert_hides_private(rejected.text)

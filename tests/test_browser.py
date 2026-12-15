@@ -233,3 +233,36 @@ def test_保存した進行を別のブラウザで再読込しタイトルか�
     finally:
         first.close()
         second.close()
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_拠点で依頼の詳細を開いて受注し育成目標を確認できる(
+    browser: Browser, fresh_url: str, viewport
+):
+    size = VIEWPORTS[viewport]
+    touch = size["touch"]
+    context = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        page.goto(fresh_url)
+        _press(page.get_by_role("button", name="新規開始"), touch)
+
+        requests = page.locator("#requests")
+        offer = requests.get_by_role("listitem").filter(has_text="夜景の下見")
+        expect(offer.get_by_text("レイ 28歳 写真家")).to_be_hidden()
+        _press(offer.get_by_text("夜景の下見", exact=True), touch)
+        expect(offer.get_by_text("レイ 28歳 写真家")).to_be_visible()
+        expect(offer.get_by_text("好感度 30以上 100 G")).to_be_visible()
+        _assert_fits(page, size["width"])
+
+        _press(offer.get_by_role("button", name="受注"), touch)
+        expect(page.get_by_text("契約中の依頼 夜景の下見", exact=True)).to_be_visible()
+        contract = page.locator("#contract")
+        expect(contract.get_by_text("体力 110/110")).to_be_visible()
+        expect(contract.get_by_text("好感度 30以上 未達成")).to_be_visible()
+        expect(requests.get_by_role("button", name="受注")).to_have_count(0)
+        _assert_fits(page, size["width"])
+        assert problems == []
+    finally:
+        context.close()

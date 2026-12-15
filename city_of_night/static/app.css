@@ -55,7 +55,9 @@ body {
 }
 
 .home h1,
-.slots h2 {
+.slots h2,
+.requests h2,
+.contract h2 {
   margin: 0 0 0.5rem;
   padding-bottom: 0.25rem;
   border-bottom: 1px solid var(--border);
@@ -131,4 +133,62 @@ a {
 
 nav {
   margin-top: 1.5rem;
+}
+
+.requests,
+.contract {
+  margin: 0 0 1.5rem;
+}
+
+.contract > p {
+  margin: 0 0 0.25rem;
+}
+
+.contract .status {
+  margin-bottom: 0.25rem;
+}
+
+.requests > ul,
+.goals {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.requests > ul > li {
+  border-bottom: 1px dotted var(--border);
+}
+
+.requests summary {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.requests summary::-webkit-details-marker {
+  display: none;
+}
+
+.requests summary::before {
+  content: "▸";
+  width: 1.5em;
+  color: var(--accent);
+}
+
+.requests details[open] > summary::before {
+  content: "▾";
+}
+
+.requests summary:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.requests details > :not(summary) {
+  margin: 0 0 0.5rem 1rem;
+}
+
+.requests p {
+  overflow-wrap: anywhere;
 }
