@@ -6,7 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from . import Character, EndState, Session, write_json
+from . import Character, Dialogue, EndState, Session, write_json
 
 _DAILY_RECOVERY = 20
 _REST_RECOVERY = 30
@@ -85,15 +85,23 @@ class Request:
 class Definitions:
     characters: MappingProxyType[str, CharacterDefinition]
     requests: MappingProxyType[str, Request]
+    dialogues: MappingProxyType[str, Dialogue]
 
 
-def load_definitions(directory: Path = Path(__file__).parent) -> Definitions:
+def load_definitions(directory: Path) -> Definitions:
+    """キャラクター・依頼・台詞をすべて directory から読み込む。欠けていれば失敗する。"""
     characters = {
         path.stem: json.loads(path.read_text(encoding="utf8"))
         for path in sorted((directory / "characters").iterdir())
         if path.is_file() and path.suffix == ".json"
     }
     requests = json.loads((directory / "requests.json").read_text(encoding="utf8"))
+    dialogues = {
+        key: json.loads(
+            (directory / "dialogue" / f"{key}.json").read_text(encoding="utf8")
+        )
+        for key in characters
+    }
     return Definitions(
         MappingProxyType(
             {
@@ -116,6 +124,7 @@ def load_definitions(directory: Path = Path(__file__).parent) -> Definitions:
                 for key, row in requests.items()
             }
         ),
+        MappingProxyType(dialogues),
     )
 
 
@@ -282,6 +291,7 @@ class Game:
         key = self.definitions.requests[contract.offer.id].character_id
         self.session = Session(
             self.people[key].character,
+            dialogue=self.definitions.dialogues[key],
             stamina=contract.stamina,
             max_stamina=contract.max_stamina,
         )
@@ -374,10 +384,8 @@ class Game:
         )
 
 
-def new_game(
-    definitions: Definitions | None = None, save_dir: Path | None = None
-) -> Game:
-    data = definitions or load_definitions()
+def new_game(definitions: Definitions, save_dir: Path | None = None) -> Game:
+    data = definitions
     people = {
         key: Person(
             Character(
@@ -397,7 +405,8 @@ def new_game(
 def load_game(
     save_dir: Path,
     slot: Slot = "auto",
-    definitions: Definitions | None = None,
+    *,
+    definitions: Definitions,
 ) -> Game:
     path = _slot_path(save_dir, slot)
     if not path.exists():

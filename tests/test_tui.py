@@ -12,13 +12,15 @@ from city_of_night import start_session
 from city_of_night.__main__ import main
 from city_of_night.tui import CityOfNight
 
+from .content import SAMPLE
+
 
 def test_ゲーム終了(tmp_path):
     save = tmp_path / "save.json"
     original = prepare_save(save)
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.click("#quit")
             assert not app.is_running
@@ -32,7 +34,7 @@ def test_上書き承認(tmp_path):
     original = prepare_save(save)
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.click("#new")
             await pilot.click("#confirm")
@@ -47,7 +49,7 @@ def test_上書き取消(tmp_path):
     original = prepare_save(save)
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.click("#new")
             assert any("上書き" in line for line in labels(app))
@@ -59,7 +61,7 @@ def test_上書き取消(tmp_path):
 
 
 def prepare_save(save):
-    session = start_session(save)
+    session = start_session(SAMPLE, save)
     session.play_turn("会話")
     session.finish()
     return save.read_bytes()
@@ -70,7 +72,7 @@ def test_続きからで保存値を表示(tmp_path):
     original = prepare_save(save)
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter")
             assert "アカリ  好感度 35" in labels(app)
@@ -87,7 +89,7 @@ def test_保存なしで新規開始(tmp_path):
     save = tmp_path / "save.json"
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter")
             assert "アカリ  好感度 30" in labels(app)
@@ -98,7 +100,7 @@ def test_保存なしで新規開始(tmp_path):
 
 def test_タイトルの選択肢(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test():
             assert [str(b.label) for b in app.query(Button) if b.visible] == [
                 "続きから",
@@ -111,7 +113,7 @@ def test_タイトルの選択肢(tmp_path):
 
 def test_保存なしでは続きからを無効にする(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test():
             assert app.query_one("#resume", Button).disabled
 
@@ -123,11 +125,11 @@ def test_引数なしで起動すると保存せずタイトルを表示する(
     tmp_path, monkeypatch, has_save
 ):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sys, "argv", ["city_of_night"])
+    monkeypatch.setattr(sys, "argv", ["city_of_night", "--content-dir", str(SAMPLE)])
     save = tmp_path / "save.json"
     original = None
     if has_save:
-        session = start_session(save)
+        session = start_session(SAMPLE, save)
         session.play_turn("会話")
         session.finish()
         original = save.read_bytes() + b"\n"
@@ -152,7 +154,7 @@ def test_引数なしで起動すると保存せずタイトルを表示する(
 @pytest.mark.parametrize("size", [(120, 36), (80, 24)])
 def test_操作画面の初期表示(tmp_path, size):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=size) as pilot:
             await pilot.press("enter")
             text = "\n".join(labels(app))
@@ -187,7 +189,7 @@ def test_操作画面の初期表示(tmp_path, size):
 
 def test_矢印と決定で成否と口上と変化を順に表示(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "down", "enter", "up", "enter")
             assert "3ターン目  ムード 60  潤滑 0" in labels(app)
@@ -206,7 +208,7 @@ def test_矢印と決定で成否と口上と変化を順に表示(tmp_path):
 
 def test_タブを切り替えて装着と環境を操作(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.press("enter", "left", "enter", "1")
             assert "該当コマンドなし" in labels(app)
@@ -225,7 +227,7 @@ def test_タブを切り替えて装着と環境を操作(tmp_path):
 
 def test_自動実行と選択行動の変化を区別する(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "tab", "1", "shift+tab", "1")
             assert list(app.screen.query_one(Log).lines) == [
@@ -245,7 +247,7 @@ def test_自動実行と選択行動の変化を区別する(tmp_path):
 
 def test_キス成功時の変化(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.press("enter", "1", "2")
             log = app.screen.query_one(Log)
@@ -261,7 +263,7 @@ def test_キス成功時の変化(tmp_path):
 @pytest.mark.parametrize("size", [(120, 36), (80, 24)])
 def test_行動ログだけを読み返す(tmp_path, size):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=size) as pilot:
             await pilot.press("enter", *(["1"] * 16))
             log = app.screen.query_one(Log)
@@ -285,7 +287,7 @@ def test_行動ログだけを読み返す(tmp_path, size):
 
 def test_固定欄はムードを小数第2位まで潤滑を第4位まで表示(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "1", "2", "2")
             assert "4ターン目  ムード 82.31  潤滑 0.0578" in labels(app)
@@ -295,7 +297,7 @@ def test_固定欄はムードを小数第2位まで潤滑を第4位まで表示
 
 def test_累積快感の繰り越し時も行動で得た快感を表示(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "1", *(["2"] * 14))
             assert app.screen.query_one(Log).lines[-1] == "M快感 +0.075  M経験 +7.5"
@@ -306,7 +308,7 @@ def test_累積快感の繰り越し時も行動で得た快感を表示(tmp_pat
 @pytest.mark.parametrize("size", [(120, 36), (80, 24)])
 def test_詳細を開いて同じターンに戻る(tmp_path, size):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=size) as pilot:
             await pilot.press("enter", "1", "2", "s")
             lines = labels(app)
@@ -324,7 +326,7 @@ def test_詳細を開いて同じターンに戻る(tmp_path, size):
 @pytest.mark.parametrize("size", [(120, 36), (80, 24)])
 def test_クリックで詳細を開閉する(tmp_path, size):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=size) as pilot:
             await pilot.press("enter")
             await pilot.click("#details")
@@ -338,7 +340,7 @@ def test_クリックで詳細を開閉する(tmp_path, size):
 @pytest.mark.parametrize("size", [(120, 36), (80, 24)])
 def test_デバッグ中の行動だけに判定と効果を残す(tmp_path, size):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=size) as pilot:
             await pilot.press("enter", "1", "d")
             log = app.screen.query_one(Log)
@@ -360,7 +362,7 @@ def test_デバッグ中の行動だけに判定と効果を残す(tmp_path, siz
 @pytest.mark.parametrize("size", [(120, 36), (80, 24)])
 def test_クリックでデバッグ表示を切り替える(tmp_path, size):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=size) as pilot:
             await pilot.press("enter")
             await pilot.click("#debug")
@@ -381,7 +383,7 @@ def test_クリックでデバッグ表示を切り替える(tmp_path, size):
 @pytest.mark.parametrize("size", [(120, 36), (80, 24)])
 def test_デバッグで自動実行後のムードと判定時の実行力を区別する(tmp_path, size):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=size) as pilot:
             await pilot.press("enter", "tab", "1", "left", "d", "2")
             lines = list(app.screen.query_one(Log).lines)
@@ -393,7 +395,7 @@ def test_デバッグで自動実行後のムードと判定時の実行力を�
 
 def test_メニューで詳細を開いて行動せず戻る(tmp_path):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "escape")
             assert [str(b.label) for b in app.screen.query(Button)] == [
@@ -423,7 +425,7 @@ def test_行動後の破棄は取消が初期選択(tmp_path, destination):
     original = prepare_save(save)
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "2")
             if destination == "q":
@@ -452,7 +454,7 @@ def test_保存した成長を表示して次のセッションを開始(tmp_pat
     save = tmp_path / "save.json"
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.press(
                 "enter", "1", *(["2"] * 11), "escape", "tab", "tab", "enter"
@@ -463,7 +465,7 @@ def test_保存した成長を表示して次のセッションを開始(tmp_pat
             assert any(line.startswith("M経験  0  +") for line in result)
             assert "Mアビリティ  Lv.0  +2  Lv.2" in result
             assert "キスの必要ムード  50  -30  20" in result
-            assert start_session(save).character.ability_levels["M"] == 2
+            assert start_session(SAMPLE, save).character.ability_levels["M"] == 2
             await pilot.click("#next")
             assert "アカリ  好感度 100" in labels(app)
             assert any("1ターン目  ムード 20" in line for line in labels(app))
@@ -478,7 +480,7 @@ def test_変更なしのリザルトから戻るか終了する(tmp_path, destin
     save = tmp_path / "save.json"
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "2", "escape")
             await pilot.click("#finish")
@@ -498,7 +500,7 @@ def test_保存失敗後に同じセッションで再試行(tmp_path):
     save = tmp_path / "missing" / "save.json"
 
     async def check():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "1", "escape")
             await pilot.click("#finish")
@@ -511,7 +513,7 @@ def test_保存失敗後に同じセッションで再試行(tmp_path):
             await pilot.press("escape")
             await pilot.click("#finish")
             assert "好感度  30  +5  35" in labels(app)
-            assert start_session(save).character.affection == 35
+            assert start_session(SAMPLE, save).character.affection == 35
 
     asyncio.run(check())
 
@@ -524,7 +526,7 @@ def test_リサイズ後も操作画面とセッションを維持する(
     tmp_path, initial_size, resized_size
 ):
     async def check():
-        app = CityOfNight(tmp_path / "save.json")
+        app = CityOfNight(tmp_path / "save.json", SAMPLE)
         async with app.run_test(size=initial_size) as pilot:
             await pilot.press("enter", "1", "2")
             await pilot.resize_terminal(*resized_size)
@@ -559,7 +561,8 @@ def test_リサイズ後も操作画面とセッションを維持する(
 def run_cli_with_save(save, commands):
     root = Path(__file__).resolve().parents[1]
     return subprocess.run(
-        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"],
+        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"]
+        + ["--content-dir", str(SAMPLE)],
         input=commands,
         check=True,
         capture_output=True,
@@ -574,7 +577,7 @@ def test_TUIで保存した永続状態をCLIが引き継ぐ(tmp_path):
     save = tmp_path / "save.json"
 
     async def play_and_save():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter", "1", "2", "escape")
             await pilot.click("#finish")
@@ -593,7 +596,7 @@ def test_CLIで保存した永続状態をTUIが引き継ぐ(tmp_path):
     run_cli_with_save(save, "会話\n終了\nゲーム終了\n")
 
     async def resume():
-        app = CityOfNight(save)
+        app = CityOfNight(save, SAMPLE)
         async with app.run_test() as pilot:
             await pilot.press("enter")
             assert "アカリ  好感度 35" in labels(app)

@@ -5,6 +5,8 @@ import pytest
 
 from city_of_night import game
 
+from .content import SAMPLE, sample
+
 
 def grow(g: game.Game, key: str, affection: float, level: int) -> None:
     person = g.people[key]
@@ -20,7 +22,7 @@ def offer_ids(g: game.Game) -> list[str]:
 
 
 def test_全達成で任意精算すると報酬とボーナスを受け取り後続依頼が現れる():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     grow(g, "akari", 40, 1)
 
@@ -45,7 +47,7 @@ def test_全達成で任意精算すると報酬とボーナスを受け取り�
 def test_未達成の目標があれば達成分だけ受け取り後続依頼は現れない(
     affection, level, achieved, payment
 ):
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     grow(g, "akari", affection, level)
 
@@ -58,14 +60,14 @@ def test_未達成の目標があれば達成分だけ受け取り後続依頼�
 
 
 def test_契約がなければ精算できない():
-    g = game.new_game()
+    g = game.new_game(sample())
     with pytest.raises(ValueError, match="契約"):
         g.settle()
     assert (g.money, g.finished) == (0, {})
 
 
 def test_セッション進行中は精算できず終了後の確定した成長で判定する():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     session = g.start_session()
     for command in ("会話", "会話", "キス"):
@@ -93,7 +95,7 @@ def test_セッション進行中は精算できず終了後の確定した成�
 def test_最終日を終えると任意精算と同じ判定で自動精算する(
     affection, level, achieved, payment, offers
 ):
-    g = game.new_game()
+    g = game.new_game(sample())
     g.next_day()
     g.next_day()
     g.accept_request("akari1")
@@ -116,7 +118,7 @@ def test_最終日を終えると任意精算と同じ判定で自動精算す�
 
 
 def one_day_definitions() -> game.Definitions:
-    data = game.load_definitions()
+    data = game.load_definitions(SAMPLE)
     return replace(
         data,
         requests=MappingProxyType(
@@ -158,7 +160,7 @@ def test_同日に別件を受注しても当日のセッションは実施済�
 
 
 def test_別の人物を育成した後の後続依頼に成長と回復を引き継ぐ():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     grow(g, "akari", 40, 1)
     session = g.start_session()
@@ -187,7 +189,7 @@ def test_別の人物を育成した後の後続依頼に成長と回復を引�
 
 
 def test_全員の依頼を全達成すると9件で試作終了となる():
-    g = game.new_game()
+    g = game.new_game(sample())
     for key in ("akari", "rei", "mio"):
         grow(g, key, 100, 3)
         for number in (1, 2, 3):
@@ -202,7 +204,7 @@ def test_全員の依頼を全達成すると9件で試作終了となる():
 
 
 def test_後続が未解放でも候補が尽きれば試作終了となる():
-    g = game.new_game()
+    g = game.new_game(sample())
     for request_id in ("akari1", "rei1"):
         g.accept_request(request_id)
         g.settle()

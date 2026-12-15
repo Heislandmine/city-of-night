@@ -6,13 +6,15 @@ import pytest
 
 from city_of_night import game
 
+from .content import sample
+
 
 def test_受注すると自動保存され契約を復元できる(tmp_path: Path):
-    g = game.new_game(save_dir=tmp_path)
+    g = game.new_game(sample(), tmp_path)
     g.next_day()
     g.accept_request("rei1")
 
-    loaded = game.load_game(tmp_path)
+    loaded = game.load_game(tmp_path, definitions=sample())
 
     assert (loaded.day, loaded.money, loaded.session_done) == (2, 0, False)
     contract = loaded.current_contract()
@@ -24,14 +26,14 @@ def test_受注すると自動保存され契約を復元できる(tmp_path: Pat
 def test_セッション終了で自動保存され成長と体力と実施状況を復元できる(
     tmp_path: Path,
 ):
-    g = game.new_game(save_dir=tmp_path)
+    g = game.new_game(sample(), tmp_path)
     g.accept_request("akari1")
     session = g.start_session()
     for command in ("会話", "会話", "キス"):
         session.play_turn(command)
     after = g.finish_session()
 
-    loaded = game.load_game(tmp_path)
+    loaded = game.load_game(tmp_path, definitions=sample())
 
     assert loaded.people["akari"] == game.Person(after, 80)
     assert loaded.session is None
@@ -57,7 +59,7 @@ def offer_ids(g: game.Game) -> list[str]:
 
 
 def test_精算で自動保存され所持金と精算結果と候補を復元できる(tmp_path: Path):
-    g = game.new_game(save_dir=tmp_path)
+    g = game.new_game(sample(), tmp_path)
     g.accept_request("akari1")
     grow(g, "akari", 40, 1)
     full = g.settle()
@@ -65,7 +67,7 @@ def test_精算で自動保存され所持金と精算結果と候補を復元�
     grow(g, "rei", 30, 0)
     partial = g.settle()
 
-    loaded = game.load_game(tmp_path)
+    loaded = game.load_game(tmp_path, definitions=sample())
 
     assert loaded.money == 400
     assert loaded.current_contract() is None
@@ -80,7 +82,7 @@ def test_精算で自動保存され所持金と精算結果と候補を復元�
 def test_満了日の更新後に再開しても精算と回復と後続の解放が重複しない(
     tmp_path: Path,
 ):
-    g = game.new_game(save_dir=tmp_path)
+    g = game.new_game(sample(), tmp_path)
     g.accept_request("akari1")
     g.next_day()
     g.next_day()
@@ -91,7 +93,7 @@ def test_満了日の更新後に再開しても精算と回復と後続の解�
     g.update_person(g.people["rei"].character, 10)
     result = g.next_day()
 
-    loaded = game.load_game(tmp_path)
+    loaded = game.load_game(tmp_path, definitions=sample())
 
     assert result
     assert (loaded.day, loaded.money, loaded.session_done) == (4, 300, False)
@@ -104,7 +106,7 @@ def test_満了日の更新後に再開しても精算と回復と後続の解�
 
     # 次の日付更新では精算も解放も起こらず、1日分だけ回復する。
     assert loaded.next_day() is None
-    again = game.load_game(tmp_path)
+    again = game.load_game(tmp_path, definitions=sample())
     assert (again.day, again.money) == (5, 300)
     assert offer_ids(again) == ["akari2", "rei1", "mio1"]
     assert again.people["akari"].stamina == 80
@@ -113,47 +115,50 @@ def test_満了日の更新後に再開しても精算と回復と後続の解�
 
 
 def test_手動10枠と自動枠は互いに上書きしない(tmp_path: Path):
-    g = game.new_game(save_dir=tmp_path)
+    g = game.new_game(sample(), tmp_path)
     for slot in range(1, 11):
         g.save(slot)
         g.next_day()
 
-    days = [game.load_game(tmp_path, slot).day for slot in range(1, 11)]
+    days = [
+        game.load_game(tmp_path, slot, definitions=sample()).day
+        for slot in range(1, 11)
+    ]
     assert days == list(range(1, 11))
-    assert game.load_game(tmp_path).day == 11
+    assert game.load_game(tmp_path, definitions=sample()).day == 11
 
-    loaded = game.load_game(tmp_path, 3)
-    assert game.load_game(tmp_path).day == 11
+    loaded = game.load_game(tmp_path, 3, definitions=sample())
+    assert game.load_game(tmp_path, definitions=sample()).day == 11
     loaded.next_day()
-    assert game.load_game(tmp_path).day == 4
-    assert game.load_game(tmp_path, 3).day == 3
+    assert game.load_game(tmp_path, definitions=sample()).day == 4
+    assert game.load_game(tmp_path, 3, definitions=sample()).day == 3
 
 
 @pytest.mark.parametrize("slot", [0, 11])
 def test_範囲外の手動枠は保存もロードもできない(tmp_path: Path, slot: int):
-    g = game.new_game(save_dir=tmp_path)
+    g = game.new_game(sample(), tmp_path)
     with pytest.raises(ValueError, match="1〜10"):
         g.save(slot)
     with pytest.raises(ValueError, match="1〜10"):
-        game.load_game(tmp_path, slot)
+        game.load_game(tmp_path, slot, definitions=sample())
     assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("slot", ["auto", 1])
 def test_空の枠はロードできない(tmp_path: Path, slot):
     with pytest.raises(ValueError, match="保存データがありません"):
-        game.load_game(tmp_path, slot)
+        game.load_game(tmp_path, slot, definitions=sample())
 
 
 def test_セッション進行中は手動保存できない(tmp_path: Path):
-    g = game.new_game(save_dir=tmp_path)
+    g = game.new_game(sample(), tmp_path)
     g.accept_request("akari1")
     g.start_session()
     with pytest.raises(ValueError, match="進行中"):
         g.save(1)
     g.finish_session()
     g.save(1)
-    assert game.load_game(tmp_path, 1).session_done
+    assert game.load_game(tmp_path, 1, definitions=sample()).session_done
 
 
 def accept(g: game.Game) -> None:
@@ -190,7 +195,7 @@ def test_自動保存に失敗した操作は取り消され再試行できる(
         )
 
     save_dir = tmp_path / "saves"
-    g = game.new_game(save_dir=save_dir)
+    g = game.new_game(sample(), save_dir)
     for step in prepare:
         step(g)
     grow(g, "akari", 40, 1)
@@ -206,18 +211,18 @@ def test_自動保存に失敗した操作は取り消され再試行できる(
     g.save_dir = save_dir
     operate(g)
     assert state(g) != before
-    assert state(game.load_game(save_dir)) == state(g)
+    assert state(game.load_game(save_dir, definitions=sample())) == state(g)
 
 
 def test_進行を保存しても同じ場所の旧ファイルは変わらない(tmp_path: Path):
     old = tmp_path / "save.json"
     old.write_bytes(b'{"name": "old"}')
-    g = game.new_game(save_dir=tmp_path)
+    g = game.new_game(sample(), tmp_path)
     g.accept_request("akari1")
     g.save(1)
     g.start_session()
     g.finish_session()
     g.settle()
     g.next_day()
-    game.load_game(tmp_path, 1)
+    game.load_game(tmp_path, 1, definitions=sample())
     assert old.read_bytes() == b'{"name": "old"}'

@@ -47,7 +47,7 @@ def _show_result(before: Character, after: Character) -> None:
     print("【操作】再開始  ゲーム終了")
 
 
-def _run_cli(initial_session: Session) -> None:
+def _run_cli(initial_session: Session, content_dir: Path) -> None:
     session: Session | None = initial_session
     debug = False
     print("コマンド名を入力してください。「デバッグ」で詳細表示を切り替えます。")
@@ -58,7 +58,7 @@ def _run_cli(initial_session: Session) -> None:
             if command == "ゲーム終了":
                 return
             if command == "再開始":
-                session = start_session(SAVE_PATH)
+                session = start_session(content_dir, SAVE_PATH)
                 _show_session(session)
             else:
                 print("「再開始」または「ゲーム終了」を入力してください。")
@@ -101,23 +101,37 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--root-path", default="", help="Web版の公開パスの接頭辞（例：/city-of-night）"
     )
+    parser.add_argument(
+        "--content-dir",
+        type=Path,
+        default=Path("content"),
+        help="キャラクター・依頼・台詞の読み込み先（既定：content）",
+    )
     args = parser.parse_args(argv)
+    content_dir: Path = args.content_dir
+    if not content_dir.is_dir():
+        parser.error(
+            f"コンテンツのディレクトリがありません：{content_dir}。"
+            "サンプルで起動するには --content-dir sample_content を指定してください"
+        )
     if args.web:
         import uvicorn
 
         from .web import create_app
 
         uvicorn.run(
-            create_app(args.save_dir, args.root_path), host=args.host, port=args.port
+            create_app(args.save_dir, content_dir, args.root_path),
+            host=args.host,
+            port=args.port,
         )
         return
     if args.cli:
-        _run_cli(start_session(SAVE_PATH))
+        _run_cli(start_session(content_dir, SAVE_PATH), content_dir)
         return
 
     from .tui import CityOfNight
 
-    CityOfNight(SAVE_PATH).run()
+    CityOfNight(SAVE_PATH, content_dir).run()
 
 
 if __name__ == "__main__":

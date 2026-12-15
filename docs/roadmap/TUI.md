@@ -6,7 +6,7 @@
 
 ## 起動方法と完成時の操作
 
-通常は `uv run python -m city_of_night`、開発用は `uv run python -m city_of_night --cli` で起動する。
+通常は `uv run python -m city_of_night`、開発用は `uv run python -m city_of_night --cli` で起動する。現在はどちらも `--content-dir` で読み込むコンテンツを選ぶ（[設計判断](../adr/0007-content-dirs.md)）。
 
 タイトル → セッション → メニュー → 終了結果 → 次のセッションの順に進める。ステータスと操作欄を固定し、中央のログだけをスクロールする。濃紺の背景に紫、青、ピンクを使い、選択位置と成否は文字や記号でも示す。全操作にキーボードとマウスの両方で到達できるようにする。
 

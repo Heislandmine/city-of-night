@@ -1,0 +1,17 @@
+{
+  "profile": {
+    "name": "ミオ",
+    "age": 26,
+    "job": "ピアニスト",
+    "intro": "小さな劇場で演奏している。"
+  },
+  "affection": 25,
+  "experience": {
+    "B": 0,
+    "C": 0,
+    "V": 0,
+    "A": 0,
+    "M": 5
+  },
+  "max_stamina": 90
+}

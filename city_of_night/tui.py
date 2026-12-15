@@ -306,9 +306,10 @@ class CityOfNight(App[None]):
     Label { text-style: bold; color: $accent; }
     """
 
-    def __init__(self, save_path: Path) -> None:
+    def __init__(self, save_path: Path, content_dir: Path) -> None:
         super().__init__()
         self.save_path = save_path
+        self.content_dir = content_dir
 
     def compose(self) -> ComposeResult:
         yield Label("City of Night")
@@ -324,9 +325,13 @@ class CityOfNight(App[None]):
             else:
                 self._start_new(True)
         elif event.button.id == "resume":
-            self.push_screen(SessionScreen(start_session(self.save_path)))
+            self.push_screen(
+                SessionScreen(start_session(self.content_dir, self.save_path))
+            )
         elif event.button.id == "next":
-            self.switch_screen(SessionScreen(start_session(self.save_path)))
+            self.switch_screen(
+                SessionScreen(start_session(self.content_dir, self.save_path))
+            )
         elif event.button.id in ("title", "quit"):
             self.leave(event.button.id == "title")
 
@@ -361,5 +366,7 @@ class CityOfNight(App[None]):
     def _start_new(self, confirmed: bool | None) -> None:
         if confirmed:
             self.push_screen(
-                SessionScreen(start_session(self.save_path, new_game=True))
+                SessionScreen(
+                    start_session(self.content_dir, self.save_path, new_game=True)
+                )
             )

@@ -23,6 +23,8 @@ from playwright.sync_api import (
     sync_playwright,
 )
 
+from .content import SAMPLE
+
 ROOT = Path(__file__).resolve().parents[1]
 
 ENGINES = ["chromium", "firefox"]
@@ -60,6 +62,7 @@ def _serve(workdir: Path, *options: str) -> Iterator[str]:
     with log.open("wb") as output:
         server = subprocess.Popen(
             [sys.executable, "-X", "utf8", "-m", "city_of_night", "--web"]
+            + ["--content-dir", str(SAMPLE)]
             + ["--port", str(port), *options],
             cwd=workdir,
             env={**os.environ, "PYTHONPATH": str(ROOT)},
