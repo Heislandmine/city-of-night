@@ -6,6 +6,8 @@ import pytest
 
 from city_of_night import game
 
+from .content import SAMPLE, sample
+
 
 def test_load_characters_by_filename(tmp_path: Path):
     directory = tmp_path / "characters"
@@ -17,6 +19,9 @@ def test_load_characters_by_filename(tmp_path: Path):
             '"affection": 10, "experience": {"M": 0}, "max_stamina": 80}',
             encoding="utf8",
         )
+    (tmp_path / "dialogue").mkdir()
+    for key in ("sora", "umi"):
+        (tmp_path / "dialogue" / f"{key}.json").write_text("{}", encoding="utf8")
 
     people = game.load_definitions(tmp_path).characters
     assert {key: person.profile.name for key, person in people.items()} == {
@@ -26,7 +31,7 @@ def test_load_characters_by_filename(tmp_path: Path):
 
 
 def test_request_chains():
-    data = game.load_definitions()
+    data = game.load_definitions(SAMPLE)
     assert len(data.characters) == 3
     assert len(data.requests) == 9
     for key in data.characters:
@@ -36,7 +41,7 @@ def test_request_chains():
 
 
 def test_new_game():
-    g = game.new_game()
+    g = game.new_game(sample())
     assert (g.day, g.money, g.session_done, g.finished) == (1, 0, False, {})
     assert g.current_contract() is None
     assert g.people["akari"].character.affection == 30
@@ -49,7 +54,7 @@ def test_new_game():
 
 
 def test_offers_only_show_public_information():
-    offers = game.new_game().available_requests()
+    offers = game.new_game(sample()).available_requests()
     assert [o.id for o in offers] == ["akari1", "rei1", "mio1"]
     assert {f.name for f in fields(offers[0])} == {
         "id",
@@ -71,7 +76,7 @@ def test_offers_only_show_public_information():
 
 
 def test_accept_reveals_progress():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("rei1")
     c = g.current_contract()
     assert c and c.offer.profile.name == "レイ"
@@ -80,7 +85,7 @@ def test_accept_reveals_progress():
 
 
 def test_only_one_contract():
-    g = game.new_game()
+    g = game.new_game(sample())
     with pytest.raises(ValueError):
         g.accept_request("rei2")
     g.accept_request("mio1")
@@ -91,7 +96,7 @@ def test_only_one_contract():
 
 
 def test_progress_stays_with_person_without_automatic_settlement():
-    data = game.load_definitions()
+    data = game.load_definitions(SAMPLE)
     g = game.new_game(data)
     g.accept_request("akari1")
     before = g.people["akari"].character
@@ -112,7 +117,7 @@ def test_progress_stays_with_person_without_automatic_settlement():
 
 
 def test_only_full_completion_unlocks_next_offer():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     akari = g.people["akari"].character
     levels = MappingProxyType({**akari.ability_levels, "M": 1})

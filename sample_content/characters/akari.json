@@ -1,0 +1,17 @@
+{
+  "profile": {
+    "name": "アカリ",
+    "age": 24,
+    "job": "書店員",
+    "intro": "休日は朗読会に通う。"
+  },
+  "affection": 30,
+  "experience": {
+    "B": 0,
+    "C": 0,
+    "V": 0,
+    "A": 0,
+    "M": 0
+  },
+  "max_stamina": 100
+}

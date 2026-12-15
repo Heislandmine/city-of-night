@@ -7,6 +7,8 @@ import pytest
 
 from city_of_night.__main__ import main
 
+from .content import SAMPLE
+
 
 @pytest.fixture(autouse=True)
 def isolated_save(tmp_path, monkeypatch):
@@ -16,7 +18,8 @@ def isolated_save(tmp_path, monkeypatch):
 
 def test_起動すると初期状態とコマンド名だけの選択肢が表示される():
     result = subprocess.run(
-        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"],
+        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"]
+        + ["--content-dir", str(SAMPLE)],
         stdin=subprocess.DEVNULL,
         check=False,
         capture_output=True,
@@ -46,7 +49,8 @@ def test_起動すると初期状態とコマンド名だけの選択肢が表�
 
 def run_cli(commands: str) -> str:
     return subprocess.run(
-        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"],
+        [sys.executable, "-X", "utf8", "-m", "city_of_night", "--cli"]
+        + ["--content-dir", str(SAMPLE)],
         input=commands,
         check=True,
         capture_output=True,
@@ -196,7 +200,7 @@ def test_保存先の置換に失敗したら終了結果を表示しない(monk
     monkeypatch.setattr("os.replace", interrupt)
     monkeypatch.setattr(sys, "stdin", StringIO("会話\n" + "キス\n" * 5 + "終了\n"))
     with pytest.raises(PermissionError, match="置換失敗"):
-        main(["--cli"])
+        main(["--content-dir", str(SAMPLE), "--cli"])
     output = capsys.readouterr().out
     assert "【終了結果】" not in output
     assert "【操作】再開始" not in output

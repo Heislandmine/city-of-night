@@ -12,9 +12,11 @@ from city_of_night import game
 from city_of_night.__main__ import main
 from city_of_night.web import create_app
 
+from .content import SAMPLE, sample
+
 
 def test_トップページにタイトル画面のHTMLが返る(tmp_path: Path):
-    response = TestClient(create_app(tmp_path)).get("/")
+    response = TestClient(create_app(tmp_path, SAMPLE)).get("/")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert "<title>City of Night</title>" in response.text
@@ -32,7 +34,7 @@ def test_トップページにタイトル画面のHTMLが返る(tmp_path: Path)
 def test_タイトル画面が参照する静的ファイルを配信する(
     tmp_path: Path, path, content_type
 ):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     assert f'"{path}"' in client.get("/").text
     response = client.get(path)
     assert response.status_code == 200
@@ -49,7 +51,7 @@ ROOT = "/city-of-night"
 def test_公開パスを指定すると静的ファイルを接頭辞付きで参照し接頭辞なしでも配信する(
     tmp_path: Path, path
 ):
-    client = TestClient(create_app(tmp_path, root_path=ROOT))
+    client = TestClient(create_app(tmp_path, SAMPLE, root_path=ROOT))
     page = client.get("/").text
     assert f'"{ROOT}{path}"' in page
     assert f'"{path}"' not in page
@@ -58,14 +60,14 @@ def test_公開パスを指定すると静的ファイルを接頭辞付きで�
 
 
 def test_公開パスを指定すると新規開始後に接頭辞付きの拠点へ転送する(tmp_path: Path):
-    client = TestClient(create_app(tmp_path, root_path=ROOT))
+    client = TestClient(create_app(tmp_path, SAMPLE, root_path=ROOT))
     response = client.post("/new", follow_redirects=False)
     assert response.status_code == 303
     assert response.headers["location"] == f"{ROOT}/"
 
 
 def test_公開パスを指定すると各画面のURLがすべて接頭辞付きになる(tmp_path: Path):
-    client = TestClient(create_app(tmp_path, root_path=ROOT))
+    client = TestClient(create_app(tmp_path, SAMPLE, root_path=ROOT))
     pages = {"新規開始後の拠点": client.post("/new").text}
     pages["タイトル"] = client.get("/title").text
     pages["保存枠"] = client.post("/save/1", headers={"HX-Request": "true"}).text
@@ -94,7 +96,7 @@ def test_webオプションで指定した待受先にサーバーを起動す�
     monkeypatch.setattr(
         uvicorn, "run", lambda app, **options: calls.append((app, options))
     )
-    main(argv)
+    main([*argv, "--content-dir", str(SAMPLE)])
     [(app, options)] = calls
     assert isinstance(app, FastAPI)
     assert options["host"] == host
@@ -106,13 +108,23 @@ def test_webオプションで公開パスを指定すると接頭辞付きのUR
 ):
     calls = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **options: calls.append(app))
-    main(["--web", "--save-dir", str(tmp_path), "--root-path", ROOT])
+    main(
+        [
+            "--content-dir",
+            str(SAMPLE),
+            "--web",
+            "--save-dir",
+            str(tmp_path),
+            "--root-path",
+            ROOT,
+        ]
+    )
     [app] = calls
     assert f'"{ROOT}/static/app.css"' in TestClient(app).get("/").text
 
 
 def test_保存がなければタイトルから新規開始して拠点に入る(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     assert "新規開始" in client.get("/").text
 
     response = client.post("/new")
@@ -126,16 +138,16 @@ def test_保存がなければタイトルから新規開始して拠点に入�
 
 
 def test_再起動すると新規開始時の自動保存から拠点に戻る(tmp_path: Path):
-    TestClient(create_app(tmp_path)).post("/new")
+    TestClient(create_app(tmp_path, SAMPLE)).post("/new")
 
-    response = TestClient(create_app(tmp_path)).get("/")
+    response = TestClient(create_app(tmp_path, SAMPLE)).get("/")
 
     assert "1日目" in response.text
     assert "新規開始" not in response.text
 
 
 def test_拠点で手動枠に保存すると枠一覧に日付と所持金が表示される(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
 
     response = client.post("/save/3")
@@ -150,11 +162,11 @@ def test_拠点で手動枠に保存すると枠一覧に日付と所持金が�
 def test_タイトルから手動枠をロードすると拠点に入り再起動後も続きから始まる(
     tmp_path: Path,
 ):
-    saved = game.new_game(save_dir=tmp_path)
+    saved = game.new_game(sample(), tmp_path)
     saved.next_day()
     saved.next_day()
     saved.save(4)
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
 
     title = client.get("/title").text
@@ -164,12 +176,12 @@ def test_タイトルから手動枠をロードすると拠点に入り再起�
 
     assert response.url.path == "/"
     assert "3日目" in response.text
-    assert "3日目" in TestClient(create_app(tmp_path)).get("/").text
+    assert "3日目" in TestClient(create_app(tmp_path, SAMPLE)).get("/").text
 
 
 @pytest.mark.parametrize("slot", ["7", "11", "x"])
 def test_ロードできない枠を指定しても進行中のゲームは変わらない(tmp_path: Path, slot):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
 
     response = client.post(f"/load/{slot}")
@@ -179,7 +191,7 @@ def test_ロードできない枠を指定しても進行中のゲームは変�
 
 
 def test_保存できない枠を指定すると理由を表示し枠は作られない(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
 
     response = client.post("/save/11")
@@ -189,7 +201,7 @@ def test_保存できない枠を指定すると理由を表示し枠は作ら�
 
 
 def test_拠点からタイトルに移動できる(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
 
     assert 'href="/title"' in client.get("/").text
@@ -202,14 +214,16 @@ def test_web版はsave_dirの保存先を使い旧save_jsonを変更しない(
     (tmp_path / "save.json").write_text('{"old": true}', encoding="utf8")
     apps = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **options: apps.append(app))
-    main(["--web", "--save-dir", "web-saves"])
+    main(["--content-dir", str(SAMPLE), "--web", "--save-dir", "web-saves"])
     client = TestClient(apps[0])
 
     client.post("/new")
     client.post("/save/1")
     client.post("/load/1")
 
-    assert "1日目" in TestClient(create_app(tmp_path / "web-saves")).get("/").text
+    assert (
+        "1日目" in TestClient(create_app(tmp_path / "web-saves", SAMPLE)).get("/").text
+    )
     assert (tmp_path / "save.json").read_text(encoding="utf8") == '{"old": true}'
 
 
@@ -220,7 +234,7 @@ def _section(html: str, section_id: str) -> str:
 
 
 def test_拠点に初期3候補と受注前に公開する項目を表示する(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
 
     requests = _section(client.post("/new").text, "requests")
 
@@ -240,11 +254,11 @@ def test_拠点に初期3候補と受注前に公開する項目を表示する(
 
 
 def test_受注すると契約中の対象者の状態と目標の達成状況を表示する(tmp_path: Path):
-    saved = game.new_game(save_dir=tmp_path)
+    saved = game.new_game(sample(), tmp_path)
     akari = saved.people["akari"]
     saved.update_person(replace(akari.character, affection=45.5), 72)
     saved.autosave()
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
 
     response = client.post("/accept/akari1")
 
@@ -267,10 +281,10 @@ def test_受注すると契約中の対象者の状態と目標の達成状況�
 
 
 def test_受注を自動保存し再起動後も契約が続く(tmp_path: Path):
-    TestClient(create_app(tmp_path)).post("/new")
-    TestClient(create_app(tmp_path)).post("/accept/mio1")
+    TestClient(create_app(tmp_path, SAMPLE)).post("/new")
+    TestClient(create_app(tmp_path, SAMPLE)).post("/accept/mio1")
 
-    page = TestClient(create_app(tmp_path)).get("/").text
+    page = TestClient(create_app(tmp_path, SAMPLE)).get("/").text
 
     assert "契約中の依頼 音合わせ" in page
     assert "体力 90/90" in _text(_section(page, "contract"))
@@ -281,7 +295,7 @@ def test_受注を自動保存し再起動後も契約が続く(tmp_path: Path):
     [("rei1", "すでに契約中です"), ("akari1", "すでに契約中です")],
 )
 def test_契約中に受注すると拒否し契約は変わらない(tmp_path: Path, request_id, reason):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
     client.post("/accept/akari1")
 
@@ -294,7 +308,7 @@ def test_契約中に受注すると拒否し契約は変わらない(tmp_path: 
 
 @pytest.mark.parametrize("request_id", ["akari2", "unknown"])
 def test_候補にない依頼は受注できない(tmp_path: Path, request_id):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
 
     response = client.post(f"/accept/{request_id}")
@@ -305,7 +319,7 @@ def test_候補にない依頼は受注できない(tmp_path: Path, request_id):
 
 
 def test_受注の自動保存に失敗すると受注前に戻り再試行できる(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
     auto = tmp_path / "auto.json"
     auto.unlink()
@@ -321,11 +335,14 @@ def test_受注の自動保存に失敗すると受注前に戻り再試行で�
     retried = client.post("/accept/akari1")
 
     assert "契約中の依頼 初めての朗読" in retried.text
-    assert "契約中の依頼 初めての朗読" in TestClient(create_app(tmp_path)).get("/").text
+    assert (
+        "契約中の依頼 初めての朗読"
+        in TestClient(create_app(tmp_path, SAMPLE)).get("/").text
+    )
 
 
 def test_契約中は受注ボタンを出さず契約中の依頼を候補から除く(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     before = _section(client.post("/new").text, "requests")
     for request_id in ["akari1", "rei1", "mio1"]:
         assert f'action="/accept/{request_id}"' in before
@@ -346,13 +363,13 @@ def _assert_hides_private(html: str) -> None:
 
 
 def test_再登場した人物の状態は受注前のHTMLと拒否の応答に含めない(tmp_path: Path):
-    saved = game.new_game(save_dir=tmp_path)
+    saved = game.new_game(sample(), tmp_path)
     akari = saved.people["akari"].character
     levels = MappingProxyType({**akari.ability_levels, "M": 1})
     saved.update_person(replace(akari, affection=52.25, ability_levels=levels), 63)
     saved.accept_request("akari1")
     assert saved.settle().completed
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
 
     page = client.get("/").text
     rejected = client.post("/accept/akari3")
@@ -369,7 +386,7 @@ HTMX = {"HX-Request": "true"}
 
 
 def _start_session(tmp_path: Path) -> TestClient:
-    client = TestClient(create_app(tmp_path), headers=HTMX)
+    client = TestClient(create_app(tmp_path, SAMPLE), headers=HTMX)
     client.post("/new")
     client.post("/accept/akari1")
     client.post("/session/start")
@@ -652,7 +669,7 @@ def _log(html: str) -> list[tuple[str, str, str]]:
 def test_ログにセッション開始からの全ターンを残し新しいセッションでは空になる(
     tmp_path: Path,
 ):
-    client = TestClient(create_app(tmp_path), headers=HTMX)
+    client = TestClient(create_app(tmp_path, SAMPLE), headers=HTMX)
     client.post("/new")
     client.post("/accept/akari1")
     client.post("/save/1")
@@ -681,7 +698,7 @@ def test_行動せずに終了すると成果を表示し拠点で実施済み�
     result = _section(response.text, "session-result")
     assert "変更なし" in result
     assert 'href="/"' in result
-    home = TestClient(create_app(tmp_path)).get("/").text
+    home = TestClient(create_app(tmp_path, SAMPLE)).get("/").text
     assert "本日のセッション 実施済み" in home
     assert "セッション開始" not in home
 
@@ -709,10 +726,10 @@ def test_終了すると変化した成果を表示する(tmp_path: Path):
 
 
 def test_ターン終了時に体力が負なら成果を確定し体力1で強制終了する(tmp_path: Path):
-    saved = game.new_game(save_dir=tmp_path)
+    saved = game.new_game(sample(), tmp_path)
     saved.update_person(saved.people["akari"].character, 3)
     saved.autosave()
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/accept/akari1")
     client.post("/session/start")
 
@@ -745,14 +762,17 @@ def test_終了時の自動保存に失敗するとセッションに戻り再�
     retried = client.post("/session/finish")
 
     assert "好感度 30 +5 35" in _text(_section(retried.text, "session-result"))
-    assert "本日のセッション 実施済み" in TestClient(create_app(tmp_path)).get("/").text
+    assert (
+        "本日のセッション 実施済み"
+        in TestClient(create_app(tmp_path, SAMPLE)).get("/").text
+    )
 
 
 def test_強制終了の保存に失敗すると終了だけを選べ再試行できる(tmp_path: Path):
-    saved = game.new_game(save_dir=tmp_path)
+    saved = game.new_game(sample(), tmp_path)
     saved.update_person(saved.people["akari"].character, 3)
     saved.autosave()
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/accept/akari1")
     client.post("/session/start")
     auto = tmp_path / "auto.json"
@@ -774,7 +794,7 @@ def test_強制終了の保存に失敗すると終了だけを選べ再試行�
 def test_HTMXを介さずに実行すると拠点へ転送し再読み込みでは再実行しない(
     tmp_path: Path,
 ):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
     client.post("/accept/akari1")
     client.post("/session/start")
@@ -792,7 +812,7 @@ def test_HTMXを介さずに実行すると拠点へ転送し再読み込みで�
 def test_HTMXを介さずに終了すると成果を1回だけ表示し再読み込みでは拠点に戻る(
     tmp_path: Path,
 ):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
     client.post("/accept/akari1")
     client.post("/session/start")
@@ -810,10 +830,10 @@ def test_HTMXを介さずに終了すると成果を1回だけ表示し再読み
 
 
 def test_HTMXを介さずに体力が尽きると成果を1回だけ表示する(tmp_path: Path):
-    saved = game.new_game(save_dir=tmp_path)
+    saved = game.new_game(sample(), tmp_path)
     saved.update_person(saved.people["akari"].character, 3)
     saved.autosave()
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/accept/akari1")
     client.post("/session/start")
 
@@ -826,7 +846,7 @@ def test_HTMXを介さずに体力が尽きると成果を1回だけ表示する
 
 
 def test_セッションがなければ終了も実行も実行不可になる(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
 
     for path in ["/session/finish", "/session/action/talk"]:
@@ -836,7 +856,7 @@ def test_セッションがなければ終了も実行も実行不可になる(t
 
 
 def test_契約中で未実施のときだけ拠点にセッション開始を表示する(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     assert "/session/start" not in client.post("/new").text
 
     assert 'action="/session/start"' in client.post("/accept/akari1").text
@@ -844,14 +864,14 @@ def test_契約中で未実施のときだけ拠点にセッション開始を�
 
 def _with_akari(tmp_path: Path, stamina: int, affection: float = 30, level: int = 0):
     """アカリの状態を変えた保存から起動し、初めての朗読を受注したクライアントを返す。"""
-    saved = game.new_game(save_dir=tmp_path)
+    saved = game.new_game(sample(), tmp_path)
     akari = saved.people["akari"].character
     levels = MappingProxyType({**akari.ability_levels, "M": level})
     saved.update_person(
         replace(akari, affection=affection, ability_levels=levels), stamina
     )
     saved.autosave()
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/accept/akari1")
     return client
 
@@ -993,24 +1013,24 @@ def test_満了で自動精算した後に再起動しても報酬と回復は�
     for _ in range(3):
         client.post("/next-day")
 
-    home = TestClient(create_app(tmp_path)).get("/").text
+    home = TestClient(create_app(tmp_path, SAMPLE)).get("/").text
 
     assert "4日目" in home
     assert "所持金 300" in home
     assert "契約中の依頼 なし" in home
-    restarted = TestClient(create_app(tmp_path))
+    restarted = TestClient(create_app(tmp_path, SAMPLE))
     result = restarted.post("/next-day").text
     assert "settlement" not in result
     assert "所持金 300" in restarted.get("/").text
 
 
 def test_未達成を含め候補が尽きると精算結果と拠点に試作終了を表示する(tmp_path: Path):
-    saved = game.new_game(save_dir=tmp_path)
+    saved = game.new_game(sample(), tmp_path)
     for request_id in ["akari1", "rei1"]:
         saved.accept_request(request_id)
         saved.settle()
     saved.autosave()
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/accept/mio1")
     assert "試作終了" not in client.get("/").text
 
@@ -1018,7 +1038,7 @@ def test_未達成を含め候補が尽きると精算結果と拠点に試作�
 
     assert "音合わせ 未達成" in _section(response.text, "settlement")
     assert "試作終了" in _section(response.text, "prototype-end")
-    home = TestClient(create_app(tmp_path)).get("/").text
+    home = TestClient(create_app(tmp_path, SAMPLE)).get("/").text
     assert "試作終了" in _section(home, "prototype-end")
     assert "/next-day" not in home
     assert "/accept/" not in home
@@ -1026,7 +1046,7 @@ def test_未達成を含め候補が尽きると精算結果と拠点に試作�
 
 
 def test_精算と翌日へは進められない状況では理由を表示し状態を変えない(tmp_path: Path):
-    client = TestClient(create_app(tmp_path))
+    client = TestClient(create_app(tmp_path, SAMPLE))
     client.post("/new")
 
     response = client.post("/settle")
@@ -1076,4 +1096,4 @@ def test_精算と翌日への自動保存に失敗すると操作前に戻り�
 
     auto.rmdir()
     assert client.post(path).status_code == 200
-    assert saved in TestClient(create_app(tmp_path)).get("/").text
+    assert saved in TestClient(create_app(tmp_path, SAMPLE)).get("/").text

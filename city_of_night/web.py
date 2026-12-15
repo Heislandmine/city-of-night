@@ -9,7 +9,16 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .commands import FINISH, command_menu, find_item
 from .formatting import LogTurn, number, play_logged, result_rows, signed
-from .game import Game, Offer, Slot, has_save, load_game, new_game, saved_slots
+from .game import (
+    Game,
+    Offer,
+    Slot,
+    has_save,
+    load_definitions,
+    load_game,
+    new_game,
+    saved_slots,
+)
 
 _PACKAGE = Path(__file__).parent
 
@@ -28,7 +37,9 @@ class _StripPrefix:
         await self.app(scope, receive, send)
 
 
-def create_app(save_dir: Path, root_path: str = "") -> FastAPI:
+def create_app(save_dir: Path, content_dir: Path, root_path: str = "") -> FastAPI:
+    """content_dir のキャラクター・依頼・台詞で遊ぶWeb版を作る。"""
+    definitions = load_definitions(content_dir)
     # Windowsのレジストリに左右されず、RFC 9239の種類で配信する
     mimetypes.add_type("text/javascript", ".js")
     app = FastAPI()
@@ -47,7 +58,7 @@ def create_app(save_dir: Path, root_path: str = "") -> FastAPI:
     # 転送先の / で1回だけ表示する結果画面（テンプレート名と値）。サーバーに残さない
     pending: list[tuple[str, dict[str, object]]] = []
     if has_save(save_dir):
-        shared["game"] = load_game(save_dir)
+        shared["game"] = load_game(save_dir, definitions=definitions)
 
     def title_page(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(
@@ -240,7 +251,7 @@ def create_app(save_dir: Path, root_path: str = "") -> FastAPI:
 
     @app.post("/new")
     def start() -> RedirectResponse:
-        game = new_game(save_dir=save_dir)
+        game = new_game(definitions, save_dir)
         game.autosave()
         shared["game"] = game
         return RedirectResponse(root_path + "/", status_code=303)
@@ -248,7 +259,7 @@ def create_app(save_dir: Path, root_path: str = "") -> FastAPI:
     @app.post("/load/{slot}")
     def load(slot: str) -> RedirectResponse:
         try:
-            game = load_game(save_dir, _parse_slot(slot))
+            game = load_game(save_dir, _parse_slot(slot), definitions=definitions)
         except ValueError as error:
             raise HTTPException(404, str(error)) from None
         game.autosave()

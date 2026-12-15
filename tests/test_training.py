@@ -5,9 +5,11 @@ import pytest
 
 from city_of_night import game
 
+from .content import sample
+
 
 def test_終了時に契約中の人物だけへ成長と体力を反映する():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     before = dict(g.people)
     session = g.start_session()
@@ -27,7 +29,7 @@ def test_終了時に契約中の人物だけへ成長と体力を反映する()
 
 
 def test_失敗した行動は体力を変えない():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     session = g.start_session()
 
@@ -39,7 +41,7 @@ def test_失敗した行動は体力を変えない():
 
 
 def test_自動実行は選択した行動の成否を問わず個別に体力を消費する():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     session = g.start_session()
     for command in ("香水装着", "照明オン", "BGMオン"):
@@ -54,7 +56,7 @@ def test_自動実行は選択した行動の成否を問わず個別に体力�
 
 
 def test_各自動実行は実行後の体力を返す():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     session = g.start_session()
     session.play_turn("香水装着")
@@ -70,7 +72,7 @@ def test_各自動実行は実行後の体力を返す():
 
 
 def test_自動実行の消費で体力0になっても選択した行動が失敗すれば続行できる():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     g.update_person(g.people["akari"].character, 10)
     session = g.start_session()
@@ -86,7 +88,7 @@ def test_自動実行の消費で体力0になっても選択した行動が失�
 
 
 def test_途中で体力が負になってもターンを完了し成果を確定して体力1で終了する():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     g.update_person(g.people["akari"].character, 10)
     session = g.start_session()
@@ -114,7 +116,7 @@ def test_途中で体力が負になってもターンを完了し成果を確�
 
 
 def test_行動せずに終了しても当日は再開できない():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     before = dict(g.people)
     g.start_session()
@@ -126,14 +128,14 @@ def test_行動せずに終了しても当日は再開できない():
 
 
 def test_契約がなければセッションを開始できない():
-    g = game.new_game()
+    g = game.new_game(sample())
     with pytest.raises(ValueError, match="契約"):
         g.start_session()
     assert not g.session_done
 
 
 def test_進行中のセッションがあれば別のセッションを開始できない():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     session = g.start_session()
     with pytest.raises(ValueError, match="進行中"):
@@ -143,7 +145,7 @@ def test_進行中のセッションがあれば別のセッションを開始�
 
 def test_開始していないセッションは終了できない():
     with pytest.raises(ValueError, match="セッション"):
-        game.new_game().finish_session()
+        game.new_game(sample()).finish_session()
 
 
 def set_stamina(g, **values):
@@ -152,7 +154,7 @@ def set_stamina(g, **values):
 
 
 def test_翌日は全員が回復し育成しなかった人物には休養分が加わる():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     set_stamina(g, akari=40, rei=10, mio=0)
     g.start_session()
@@ -172,7 +174,7 @@ def test_翌日は全員が回復し育成しなかった人物には休養分�
 
 
 def test_翌日の回復は各人の最大体力を超えない():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     set_stamina(g, akari=81, rei=60, mio=41)
     g.start_session()
@@ -186,7 +188,7 @@ def test_翌日の回復は各人の最大体力を超えない():
 
 
 def test_契約中でも育成を省略した人物には休養分が加わる():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     set_stamina(g, akari=40)
     g.next_day()
@@ -194,7 +196,7 @@ def test_契約中でも育成を省略した人物には休養分が加わる()
 
 
 def test_育成後に同日中に別の人物を受注しても休養の対象は変わらない():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     set_stamina(g, akari=30, rei=30)
     g.start_session()
@@ -209,7 +211,7 @@ def test_育成後に同日中に別の人物を受注しても休養の対象�
 
 
 def test_セッション進行中は翌日に進めない():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     g.start_session()
     with pytest.raises(ValueError, match="進行中"):
@@ -218,7 +220,7 @@ def test_セッション進行中は翌日に進めない():
 
 
 def test_契約最終日までは育成でき満了後は開始できない():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.next_day()
     g.next_day()
     g.accept_request("akari1")
@@ -232,7 +234,7 @@ def test_契約最終日までは育成でき満了後は開始できない():
 
 
 def test_体力0でも開始できる():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     set_stamina(g, akari=0)
     session = g.start_session()
@@ -241,7 +243,7 @@ def test_体力0でも開始できる():
 
 
 def test_体力を回復するコマンドは最大体力を超えない():
-    g = game.new_game()
+    g = game.new_game(sample())
     g.accept_request("akari1")
     set_stamina(g, akari=90)
     session = g.start_session()
@@ -257,7 +259,7 @@ def test_体力を回復するコマンドは最大体力を超えない():
 @pytest.mark.parametrize("level", [0, 1])
 def test_レイとミオも会話とキスに専用の口上で応答する(key, affection, level):
     def lines(character_id):
-        g = game.new_game()
+        g = game.new_game(sample())
         g.accept_request(f"{character_id}1")
         character = g.people[character_id].character
         levels = MappingProxyType({**character.ability_levels, "M": level})

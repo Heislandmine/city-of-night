@@ -1,6 +1,5 @@
 import json
 import os
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -8,8 +7,8 @@ from tempfile import NamedTemporaryFile
 from types import MappingProxyType
 
 _DEFAULT_CHARACTER_ID = "akari"
-_DIALOGUE_DIR = Path(__file__).with_name("dialogue")
-type _Dialogue = dict[str, dict[str, dict[str, dict[str, str]]]]
+# コマンドID → 成否 → 好感度帯 → アビリティ段階 → 口上
+type Dialogue = dict[str, dict[str, dict[str, dict[str, str]]]]
 
 
 @dataclass(frozen=True)
@@ -179,15 +178,9 @@ class Session:
     stamina: int | None = None
     max_stamina: int | None = None
     stamina_changes: dict[str, int] = field(default_factory=_STAMINA_CHANGES.copy)
+    # 人物と同じコンテンツディレクトリから読み込んだ、その人物の台詞
+    dialogue: Dialogue = field(kw_only=True, repr=False, compare=False)
     _finished: bool = field(default=False, init=False)
-    _dialogue: _Dialogue = field(init=False, repr=False, compare=False)
-
-    def __post_init__(self) -> None:
-        character_id = self.character.character_id
-        if re.fullmatch(r"[a-z0-9_-]+", character_id) is None:
-            raise ValueError(f"無効なキャラクターIDです。{character_id!r}")
-        path = _DIALOGUE_DIR / f"{character_id}.json"
-        self._dialogue = json.loads(path.read_text(encoding="utf-8"))
 
     def _ensure_active(self) -> None:
         if self._finished:
@@ -368,7 +361,7 @@ class Session:
         outcome = "success" if action.success else "failure"
         affection = "50_or_more" if self.character.affection >= 50 else "below_50"
         ability_level = "1_or_more" if self.character.ability_levels["M"] >= 1 else "0"
-        line = self._dialogue[action.command_id][outcome][affection][ability_level]
+        line = self.dialogue[action.command_id][outcome][affection][ability_level]
         details = TurnDetails(
             power,
             effect.rejection,
@@ -384,27 +377,33 @@ class Session:
         return Response(action, line, details)
 
 
-def start_session(save_path: Path | None = None, *, new_game: bool = False) -> Session:
+def start_session(
+    content_dir: Path, save_path: Path | None = None, *, new_game: bool = False
+) -> Session:
+    """キャラクターと台詞をどちらも content_dir から読み込んで単体セッションを始める。"""
+    from .game import load_definitions
+
+    definitions = load_definitions(content_dir)
     if not new_game and save_path is not None and save_path.exists():
         data = json.loads(save_path.read_text(encoding="utf-8"))
-        return Session(
-            save_path=save_path,
-            character=Character(
-                name=data["name"],
-                experience=MappingProxyType(data["experience"]),
-                affection=data["affection"],
-                ability_levels=MappingProxyType(data["ability_levels"]),
-                traits=tuple(data["traits"]),
-                marks=tuple(data["marks"]),
-                character_id=data.get("character_id", _DEFAULT_CHARACTER_ID),
-            ),
+        character = Character(
+            name=data["name"],
+            experience=MappingProxyType(data["experience"]),
+            affection=data["affection"],
+            ability_levels=MappingProxyType(data["ability_levels"]),
+            traits=tuple(data["traits"]),
+            marks=tuple(data["marks"]),
+            character_id=data.get("character_id", _DEFAULT_CHARACTER_ID),
         )
-    return Session(
-        save_path=save_path,
-        character=Character(
-            name="アカリ",
-            affection=30,
-            experience=MappingProxyType(dict.fromkeys("BCVAM", 0.0)),
-            ability_levels=MappingProxyType(dict.fromkeys("BCVAM", 0)),
-        ),
-    )
+    else:
+        definition = definitions.characters[_DEFAULT_CHARACTER_ID]
+        character = Character(
+            name=definition.profile.name,
+            affection=definition.affection,
+            experience=definition.experience,
+            ability_levels=MappingProxyType(dict.fromkeys(definition.experience, 0)),
+        )
+    dialogue = definitions.dialogues.get(character.character_id)
+    if dialogue is None:
+        raise ValueError(f"台詞がありません。{character.character_id!r}")
+    return Session(save_path=save_path, character=character, dialogue=dialogue)

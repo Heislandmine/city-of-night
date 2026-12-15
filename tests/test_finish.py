@@ -5,6 +5,8 @@ import pytest
 
 from city_of_night import start_session
 
+from .content import SAMPLE
+
 
 def award_at_high_mood(character, state):
     if state.mood < 80:
@@ -21,7 +23,7 @@ def award_at_high_mood(character, state):
 
 @pytest.mark.parametrize("mood", [79, 80])
 def test_更新前に開始時の刻印を参照して刻印と素質を同時に確定する(mood):
-    session = start_session()
+    session = start_session(SAMPLE)
     session.play_turn("会話")
     session.mood = mood
     after = session.finish(before_update=(award_at_high_mood,))
@@ -42,12 +44,12 @@ def test_更新後イベントは反映済みの経験を参照して一度だ�
     tmp_path, gain, expected
 ):
     path = tmp_path / "save.json"
-    session = start_session(path)
+    session = start_session(SAMPLE, path)
     session.play_turn("会話")
     session.results.gained_experience["M"] = gain
     after = session.finish(after_update=(add_m_experience,))
     assert after.experience["M"] == expected
-    assert start_session(path).character == after
+    assert start_session(SAMPLE, path).character == after
 
 
 @pytest.mark.parametrize(
@@ -55,7 +57,7 @@ def test_更新後イベントは反映済みの経験を参照して一度だ�
     [(29.99, 0), (30, 1), (69.99, 1), (70, 2), (119.99, 2), (120, 3), (200, 3)],
 )
 def test_更新後イベントは一次アビリティの成長後の値を参照する(gain, level):
-    session = start_session()
+    session = start_session(SAMPLE)
     session.play_turn("会話")
     session.results.gained_experience["M"] = gain
 
@@ -70,7 +72,7 @@ def test_更新後イベントは一次アビリティの成長後の値を参�
 
 def test_全更新後イベントが完了してから同じ終了処理で成長する(tmp_path):
     path = tmp_path / "save.json"
-    session = start_session(path)
+    session = start_session(SAMPLE, path)
     session.play_turn("会話")
     session.results.gained_experience["M"] = 60
 
@@ -82,11 +84,11 @@ def test_全更新後イベントが完了してから同じ終了処理で成�
     after = session.finish(after_update=(add_m_experience, observe))
     assert after.ability_levels["M"] == 2
     assert after.experience["M"] == 80
-    assert start_session(path).character == after
+    assert start_session(SAMPLE, path).character == after
 
 
 def test_更新前の変更を順に引き継ぎ更新後は確定済みの成果を参照する():
-    session = start_session()
+    session = start_session(SAMPLE)
     session.play_turn("会話")
     gains = dict(session.results.gained_experience)
     gains["M"] = 60
@@ -120,10 +122,10 @@ def test_更新前の変更を順に引き継ぎ更新後は確定済みの成�
 @pytest.mark.parametrize("phase", ["更新前", "更新後"])
 def test_イベント中に中断しても前回の永続状態が残る(tmp_path, phase):
     path = tmp_path / "save.json"
-    first = start_session(path)
+    first = start_session(SAMPLE, path)
     first.play_turn("会話")
     previous = first.finish()
-    session = start_session(path)
+    session = start_session(SAMPLE, path)
     session.play_turn("会話")
     session.mood = 80
     session.results.gained_experience["M"] = 60
@@ -145,4 +147,4 @@ def test_イベント中に中断しても前回の永続状態が残る(tmp_pat
                 after_update=(add_m_experience, interrupt),
             )
     assert session.character == previous
-    assert start_session(path).character == previous
+    assert start_session(SAMPLE, path).character == previous
