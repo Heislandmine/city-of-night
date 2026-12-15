@@ -95,13 +95,16 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--web", action="store_true", help="Web版のサーバーを起動する")
     parser.add_argument("--host", default="127.0.0.1", help="Web版の待受アドレス")
     parser.add_argument("--port", type=int, default=8000, help="Web版の待受ポート")
+    parser.add_argument(
+        "--save-dir", type=Path, default=Path("saves"), help="Web版の保存先"
+    )
     args = parser.parse_args(argv)
     if args.web:
         import uvicorn
 
         from .web import create_app
 
-        uvicorn.run(create_app(), host=args.host, port=args.port)
+        uvicorn.run(create_app(args.save_dir), host=args.host, port=args.port)
         return
     if args.cli:
         _run_cli(start_session(SAVE_PATH))

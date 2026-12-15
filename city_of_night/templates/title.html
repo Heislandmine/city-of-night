@@ -1,16 +1,11 @@
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>City of Night</title>
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/htmx.min.js" defer></script>
-<script src="/static/app.js" defer></script>
-</head>
-<body>
+{% extends "layout.html" %}
+{% block main %}
 <main class="title">
 <h1>City of Night</h1>
+<form method="post" action="/new"{% if playing %} data-confirm="進行中のゲームを破棄して新規開始しますか？"{% endif %}>
+<button type="submit">新規開始</button>
+</form>
+{% if playing %}<a href="/">拠点に戻る</a>{% endif %}
+{% with saving = false %}{% include "slots.html" %}{% endwith %}
 </main>
-</body>
-</html>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block main %}
+<main class="home">
+<h1>拠点</h1>
+{% set contract = game.current_contract() %}
+<ul class="status">
+<li>{{ game.day }}日目</li>
+<li>所持金 {{ game.money }}</li>
+<li>契約中の依頼 {{ contract.offer.title if contract else "なし" }}</li>
+{% if contract %}<li>残り日数 {{ contract.remaining_days }}</li>{% endif %}
+<li>本日のセッション {{ "実施済み" if game.session_done else "未実施" }}</li>
+</ul>
+{% with saving = true %}{% include "slots.html" %}{% endwith %}
+<nav><a href="/title">タイトルへ</a></nav>
+</main>
+{% endblock %}

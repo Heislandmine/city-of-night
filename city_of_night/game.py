@@ -23,6 +23,29 @@ def _slot_path(save_dir: Path, slot: Slot) -> Path:
     return save_dir / f"slot{slot}.json"
 
 
+def has_save(save_dir: Path, slot: Slot = "auto") -> bool:
+    return _slot_path(save_dir, slot).is_file()
+
+
+@dataclass(frozen=True)
+class SaveSummary:
+    day: int
+    money: int
+
+
+def saved_slots(save_dir: Path) -> dict[Slot, SaveSummary | None]:
+    """自動枠と手動枠1〜10の保存内容の要約を返す。空き枠はNoneになる。"""
+    result: dict[Slot, SaveSummary | None] = {}
+    for slot in ("auto", *_MANUAL_SLOTS):
+        path = _slot_path(save_dir, slot)
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf8"))
+            result[slot] = SaveSummary(data["day"], data["money"])
+        else:
+            result[slot] = None
+    return result
+
+
 @dataclass(frozen=True)
 class Profile:
     name: str
@@ -179,6 +202,12 @@ class Game:
         if self.session is not None:
             raise ValueError("進行中のセッションがあります")
         self._write(_slot_path(self.save_dir, slot))
+
+    def autosave(self) -> None:
+        """自動枠に保存する。"""
+        if self.save_dir is None:
+            raise ValueError("保存先が指定されていません")
+        self._write(_slot_path(self.save_dir, "auto"))
 
     @contextmanager
     def _autosaving(self) -> Iterator[None]:
