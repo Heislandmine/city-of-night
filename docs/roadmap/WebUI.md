@@ -66,6 +66,8 @@
 
 前提工程：[#46](https://github.com/Heislandmine/city-of-night/issues/46)、[#52](https://github.com/Heislandmine/city-of-night/issues/52)
 
+手順：[Pi運用](../Pi運用.md)
+
 - [ ] uvとsystemdで自動起動・異常終了時の再起動を設定し、本人の端末だけにTailscale経由で接続を許可する。直接公開や追加ログインは行わない。
 - [ ] 保存先を配置先から分離する。手動スクリプトで取得・依存同期・再起動・起動確認を行い、未確定成果の消失を案内する。Piでの互換性、許可端末からの接続と保存維持を確認し手順を記録する。バックアップは将来対応。
 

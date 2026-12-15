@@ -1,0 +1,78 @@
+# Pi運用
+
+[Piでの運用方針](./adr/0006-tailscale.md)に従い、Raspberry Pi上でWeb版を常駐させ、本人の端末からTailscale経由で接続する手順を示す。ゲームサーバーは `127.0.0.1:8000` だけで待ち受け、`tailscale serve` がtailnetからのHTTPS接続を中継する。LANやインターネットには直接公開せず、ゲーム独自のログインも設けない。
+
+| 項目 | 配置先 |
+| --- | --- |
+| コード | `~/city-of-night`（`git clone` したもの） |
+| セーブデータ | `~/.local/share/city-of-night/saves`（`auto.json` と `slot1.json`〜`slot10.json`） |
+| サービス | `city-of-night@<ユーザー名>.service`（ログインユーザーで実行） |
+| 接続先 | `https://<Piのマシン名>.<tailnet名>.ts.net/` |
+
+以下のコマンドはPi上のログインユーザーで実行する。`sudo` を使う箇所以外は管理者権限を使わない。
+
+## 初回の準備
+
+64ビット版のRaspberry Pi OSを前提とする。uvが管理するCPython 3.15は64ビットのARM（aarch64）向けを使う。
+
+```bash
+sudo apt install git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+git clone https://github.com/Heislandmine/city-of-night.git ~/city-of-night
+cd ~/city-of-night
+uv python install 3.15
+uv sync --locked --no-dev
+```
+
+uvのインストール後に `uv` が見つからない場合は、ログインし直して `~/.local/bin` をPATHに含める。Pi上ではテストを実行しないため、開発用依存（Playwrightなど）は入れない。
+
+## サービスの登録
+
+[`deploy/city-of-night@.service`](../deploy/city-of-night@.service) を登録し、Pi起動時の自動起動と異常終了時の再起動（5秒後）を有効にする。インスタンス名にはログインユーザー名を指定する。
+
+```bash
+sudo cp ~/city-of-night/deploy/city-of-night@.service /etc/systemd/system/
+sudo systemd-analyze verify "/etc/systemd/system/city-of-night@$(id -un).service"
+sudo systemctl daemon-reload
+sudo systemctl enable --now "city-of-night@$(id -un).service"
+curl --fail http://127.0.0.1:8000/
+```
+
+最後のコマンドでタイトル画面のHTMLが返れば起動している。状態は `systemctl status "city-of-night@$(id -un).service"`、ログは `journalctl --unit "city-of-night@$(id -un).service"` で確認する。ユニットファイルを更新したときは、再度コピーして `daemon-reload` を実行する。
+
+## Tailscaleでの接続
+
+1. PiにTailscaleをインストールし、`sudo tailscale up` で本人のtailnetに参加させる。
+2. Tailscaleの管理画面で、MagicDNSとHTTPS証明書を有効にする。
+3. Piで `sudo tailscale serve --bg 8000` を実行し、tailnetからのHTTPS接続を `127.0.0.1:8000` へ中継する。設定は再起動後も残る。`tailscale serve status` で確認できる。
+4. 本人の端末をtailnetに参加させ、`https://<Piのマシン名>.<tailnet名>.ts.net/` を開く。
+
+接続できる端末を本人のものに限定するため、次を守る。
+
+- tailnetには本人の端末だけを参加させる。Piのマシンを他のユーザーに共有（Share）しない。
+- `tailscale funnel` は使わない。Funnelはインターネットに公開するため、[運用方針](./adr/0006-tailscale.md)に反する。
+- tailnetに他のユーザーがいる場合は、管理画面のアクセス制御で、Piへの接続元を本人のアカウントだけに制限する。
+
+## 更新
+
+更新は手動で行う。再起動すると進行中のセッションの未確定の成果が失われるため、セッションを終えてから実行する。
+
+```bash
+~/city-of-night/deploy/update.sh
+```
+
+[`deploy/update.sh`](../deploy/update.sh) は、未確定の成果が失われることを表示して確認を求める。`y` で承認すると、`main` の最新コードの取得（fast-forwardのみ）、依存関係の同期、サービスの再起動、`http://127.0.0.1:8000/` の応答確認を順に行う。途中で失敗したらその時点で止まる。30秒以内に応答がなければ、直近のログを表示して終了コード1で終わる。`sudo` のパスワードを求められることがある。
+
+セーブデータはコードの外にあるため、更新しても残る。再起動後は自動枠から再開する。バックアップは試作段階では導入しない。
+
+## Piでの確認項目
+
+初回の配置時と、運用方法を変えたときに次を確認し、結果を[ロードマップの検証記録](./roadmap/WebUI.md#検証記録)にブラウザのエミュレーションとは分けて記録する。
+
+- Piの機種とOS、uvとCPython、対象コミット
+- `uv sync --locked --no-dev` が成功し、Web版がPi上で起動すること（依存ライブラリのaarch64での互換性）
+- Piの再起動後にサービスが自動で起動すること
+- サーバーのプロセスを強制終了（`sudo systemctl kill --signal=SIGKILL "city-of-night@$(id -un).service"`）すると、5秒後に再起動すること
+- tailnetに参加した本人の端末（PCとスマートフォン）から接続でき、新規開始から受注、セッション、保存まで操作できること
+- tailnetに参加していない端末やLAN内の別の端末から、Piの8000番ポートに接続できないこと
+- `deploy/update.sh` で取消すると何も変わらず、承認すると更新と起動確認が完了し、保存済みのデータで再開できること
