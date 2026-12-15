@@ -639,3 +639,207 @@ def test_契約中で未実施のときだけ拠点にセッション開始を�
     assert "/session/start" not in client.post("/new").text
 
     assert 'action="/session/start"' in client.post("/accept/akari1").text
+
+
+def _with_akari(tmp_path: Path, stamina: int, affection: float = 30, level: int = 0):
+    """アカリの状態を変えた保存から起動し、初めての朗読を受注したクライアントを返す。"""
+    saved = game.new_game(save_dir=tmp_path)
+    akari = saved.people["akari"].character
+    levels = MappingProxyType({**akari.ability_levels, "M": level})
+    saved.update_person(
+        replace(akari, affection=affection, ability_levels=levels), stamina
+    )
+    saved.autosave()
+    client = TestClient(create_app(tmp_path))
+    client.post("/accept/akari1")
+    return client
+
+
+def test_翌日へ進むと日付と契約中の対象者の体力回復を表示する(tmp_path: Path):
+    client = _with_akari(tmp_path, 60)
+    assert 'action="/next-day"' in client.get("/").text
+
+    response = client.post("/next-day")
+
+    assert response.status_code == 200
+    result = _section(response.text, "day-result")
+    assert "2日目になりました" in result
+    assert "アカリ 体力 60 → 100/100" in result
+    assert 'href="/"' in response.text
+    home = client.get("/").text
+    assert "2日目" in home
+    assert "残り日数 2" in home
+    assert "体力 100/100" in _section(home, "contract")
+
+
+def test_全達成で任意精算すると目標別の報酬と後続依頼の解放を表示する(tmp_path: Path):
+    client = _with_akari(tmp_path, 100, affection=40, level=1)
+    contract = _section(client.get("/").text, "contract")
+    assert re.search(
+        r'<form method="post" action="/settle" data-confirm="[^"]+">', contract
+    )
+
+    response = client.post("/settle")
+
+    assert response.status_code == 200
+    result = _section(response.text, "settlement")
+    for text in [
+        "初めての朗読 全達成",
+        "好感度 40以上 達成 100 G",
+        "Mアビリティ Lv1以上 達成 150 G",
+        "全達成ボーナス 50 G",
+        "支払額 300 G",
+        "所持金 300",
+        "新しい依頼 二人で読む物語",
+    ]:
+        assert text in result
+    assert 'href="/"' in response.text
+    home = client.get("/").text
+    assert "契約中の依頼 なし" in home
+    assert "所持金 300" in home
+    assert "<summary>二人で読む物語</summary>" in _section(home, "requests")
+
+
+@pytest.mark.parametrize(
+    ("affection", "level", "outcome", "goals", "payment"),
+    [
+        (
+            40,
+            0,
+            "部分達成",
+            ["好感度 40以上 達成 100 G", "Mアビリティ Lv1以上 未達成 0 G"],
+            100,
+        ),
+        (
+            39,
+            0,
+            "未達成",
+            ["好感度 40以上 未達成 0 G", "Mアビリティ Lv1以上 未達成 0 G"],
+            0,
+        ),
+    ],
+)
+def test_未達成の目標があれば達成分だけ支払い後続依頼は解放しない(
+    tmp_path: Path, affection, level, outcome, goals, payment
+):
+    client = _with_akari(tmp_path, 100, affection=affection, level=level)
+
+    result = _section(client.post("/settle").text, "settlement")
+
+    assert f"初めての朗読 {outcome}" in result
+    for text in goals:
+        assert text in result
+    assert "全達成ボーナス" not in result
+    assert f"支払額 {payment} G" in result
+    assert "新しい依頼" not in result
+    assert "初めての朗読" not in _section(client.get("/").text, "requests")
+
+
+def test_最終日に翌日へ進むと自動精算して結果を表示する(tmp_path: Path):
+    client = _with_akari(tmp_path, 0, affection=40, level=1)
+    client.post("/next-day")
+    client.post("/next-day")
+
+    response = client.post("/next-day")
+
+    assert response.status_code == 200
+    assert "4日目になりました" in _section(response.text, "day-result")
+    assert "アカリ 体力 100 → 100/100" in _section(response.text, "day-result")
+    result = _section(response.text, "settlement")
+    assert "初めての朗読 全達成" in result
+    assert "支払額 300 G" in result
+    assert "新しい依頼 二人で読む物語" in result
+    home = client.get("/").text
+    assert "契約中の依頼 なし" in home
+    assert "所持金 300" in home
+
+
+def test_満了で自動精算した後に再起動しても報酬と回復は重複しない(tmp_path: Path):
+    client = _with_akari(tmp_path, 0, affection=40, level=1)
+    for _ in range(3):
+        client.post("/next-day")
+
+    home = TestClient(create_app(tmp_path)).get("/").text
+
+    assert "4日目" in home
+    assert "所持金 300" in home
+    assert "契約中の依頼 なし" in home
+    restarted = TestClient(create_app(tmp_path))
+    result = restarted.post("/next-day").text
+    assert "settlement" not in result
+    assert "所持金 300" in restarted.get("/").text
+
+
+def test_未達成を含め候補が尽きると精算結果と拠点に試作終了を表示する(tmp_path: Path):
+    saved = game.new_game(save_dir=tmp_path)
+    for request_id in ["akari1", "rei1"]:
+        saved.accept_request(request_id)
+        saved.settle()
+    saved.autosave()
+    client = TestClient(create_app(tmp_path))
+    client.post("/accept/mio1")
+    assert "試作終了" not in client.get("/").text
+
+    response = client.post("/settle")
+
+    assert "音合わせ 未達成" in _section(response.text, "settlement")
+    assert "試作終了" in _section(response.text, "prototype-end")
+    home = TestClient(create_app(tmp_path)).get("/").text
+    assert "試作終了" in _section(home, "prototype-end")
+    assert "/next-day" not in home
+    assert "/accept/" not in home
+    assert 'hx-post="/save/1"' in home
+
+
+def test_精算と翌日へは進められない状況では理由を表示し状態を変えない(tmp_path: Path):
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+
+    response = client.post("/settle")
+
+    assert response.status_code == 409
+    assert "精算できません：契約中の依頼がありません" in response.text
+
+    client.post("/accept/akari1")
+    client.post("/session/start")
+    for path, message in [
+        ("/settle", "精算できません：進行中のセッションがあります"),
+        ("/next-day", "進められません：進行中のセッションがあります"),
+    ]:
+        response = client.post(path)
+        assert response.status_code == 409
+        assert message in response.text
+    assert "1ターン目" in _section(client.get("/").text, "session-status")
+    client.post("/session/finish")
+    home = client.get("/").text
+    assert "1日目" in home
+    assert "契約中の依頼 初めての朗読" in home
+
+
+@pytest.mark.parametrize(
+    ("path", "message", "saved"),
+    [
+        ("/settle", "自動保存に失敗しました。もう一度精算してください", "所持金 300"),
+        ("/next-day", "自動保存に失敗しました。もう一度翌日へ進んでください", "2日目"),
+    ],
+)
+def test_精算と翌日への自動保存に失敗すると操作前に戻り再試行できる(
+    tmp_path: Path, path, message, saved
+):
+    client = _with_akari(tmp_path, 60, affection=40, level=1)
+    auto = tmp_path / "auto.json"
+    auto.unlink()
+    auto.mkdir()
+
+    response = client.post(path)
+
+    assert response.status_code == 503
+    assert message in response.text
+    home = client.get("/").text
+    assert "1日目" in home
+    assert "所持金 0" in home
+    assert "体力 60/100" in _section(home, "contract")
+
+    auto.rmdir()
+    assert client.post(path).status_code == 200
+    assert saved in TestClient(create_app(tmp_path)).get("/").text

@@ -1,0 +1,12 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="home">
+<section id="day-result" class="day-result">
+<h1>{{ game.day }}日目になりました</h1>
+{% if recovery %}<p>{{ contract.offer.profile.name }} 体力 {{ recovery[0] }} → {{ recovery[1] }}/{{ recovery[2] }}</p>{% endif %}
+</section>
+{% if settlement %}{% include "settlement.html" %}{% endif %}
+{% if game.prototype_finished %}{% include "prototype_end.html" %}{% endif %}
+<nav><a href="/" autofocus>拠点へ戻る</a></nav>
+</main>
+{% endblock %}

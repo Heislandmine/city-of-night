@@ -13,8 +13,11 @@
 </ul>
 {% if contract %}{% include "contract.html" %}{% endif %}
 {% if contract and not game.session_done %}<form method="post" action="/session/start"><button type="submit">セッション開始</button></form>{% endif %}
+{% if game.prototype_finished %}{% include "prototype_end.html" %}{% else %}
+<form method="post" action="/next-day"><button type="submit">翌日へ</button></form>
 {% set offers = game.available_requests() %}
 {% include "requests.html" %}
+{% endif %}
 {% with saving = true %}{% include "slots.html" %}{% endwith %}
 <nav><a href="/title">タイトルへ</a></nav>
 </main>
