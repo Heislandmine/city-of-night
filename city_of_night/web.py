@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .commands import FINISH, command_menu, find_item
-from .formatting import LogTurn, number, play_logged, result_lines
+from .formatting import LogTurn, number, play_logged, result_rows, signed
 from .game import Game, Offer, Slot, has_save, load_game, new_game, saved_slots
 
 _PACKAGE = Path(__file__).parent
@@ -20,6 +20,7 @@ def create_app(save_dir: Path) -> FastAPI:
     app.mount("/static", StaticFiles(directory=_PACKAGE / "static"), name="static")
     templates = Jinja2Templates(directory=_PACKAGE / "templates")
     templates.env.filters["number"] = number
+    templates.env.filters["signed"] = signed
     templates.env.globals["zip"] = zip
     # 全端末で共有する進行中のゲーム
     shared: dict[str, Game] = {}
@@ -74,6 +75,7 @@ def create_app(save_dir: Path) -> FastAPI:
                 "log": log,
                 "notice": message,
                 "played": played,
+                "contract": game.current_contract(),
             },
             status_code=status,
         )
@@ -134,7 +136,7 @@ def create_app(save_dir: Path) -> FastAPI:
             request,
             "result.html",
             {
-                "lines": list(result_lines(before, after)),
+                "rows": list(result_rows(before, after)),
                 "forced": forced,
                 "contract": game.current_contract(),
             },

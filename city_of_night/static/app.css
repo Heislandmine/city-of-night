@@ -9,6 +9,19 @@
   --decrease: #e0908a;
 }
 
+/* 文字サイズ（小・中・大）。ブラウザの標準16pxに対する比率で、ルートに適用する */
+html {
+  font-size: 100%;
+}
+
+html[data-font-size="small"] {
+  font-size: 87.5%;
+}
+
+html[data-font-size="large"] {
+  font-size: 125%;
+}
+
 *,
 *::before,
 *::after {
@@ -301,8 +314,7 @@ nav {
   overflow-y: auto;
 }
 
-.log ol,
-.result-lines {
+.log ol {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -409,4 +421,125 @@ nav {
   width: 1.25rem;
   height: 1.25rem;
   margin: 0;
+}
+
+/* 常時表示のゲージ。数値を併記し、項目の途中では折り返さない */
+.status .gauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  white-space: nowrap;
+}
+
+/* ブラウザごとの標準の見た目をやめ、落ち着いた配色にそろえる */
+.gauge meter {
+  width: 6em;
+  height: 0.75em;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  appearance: none;
+}
+
+.gauge meter::-webkit-meter-bar {
+  border: none;
+  background: var(--surface);
+}
+
+.gauge meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+
+.gauge meter::-moz-meter-bar {
+  background: var(--accent);
+}
+
+/* 詳細欄。開閉状態はブラウザごとに残す */
+.details {
+  margin: 0 0 1rem;
+}
+
+.details summary {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.details summary::-webkit-details-marker {
+  display: none;
+}
+
+.details summary::before {
+  content: "▸";
+  width: 1.5em;
+  color: var(--accent);
+}
+
+.details[open] > summary::before {
+  content: "▾";
+}
+
+.details summary:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+/* 詳細欄とセッション結果の表。項目名を左に、数値を右寄せで並べる */
+.details .parts,
+.result-table {
+  margin: 0 0 0.5rem;
+  border-collapse: collapse;
+}
+
+.details .parts th,
+.details .parts td,
+.result-table th,
+.result-table td {
+  padding: 0 0.75em;
+  border-bottom: 1px dotted var(--border);
+  font-weight: normal;
+}
+
+.details .parts th:first-child,
+.result-table th:first-child {
+  padding-left: 0;
+  color: var(--accent);
+  text-align: left;
+}
+
+.details .parts td,
+.result-table td {
+  text-align: right;
+}
+
+/* 列見出しと数値は途中で折り返さない。狭い画面では項目名の側を折り返す */
+.result-table tr:first-child th:not(:first-child),
+.result-table td {
+  padding: 0 0.5em;
+  white-space: nowrap;
+}
+
+.details dl {
+  margin: 0;
+}
+
+.details dt {
+  color: var(--accent);
+}
+
+.details dd {
+  margin: 0 0 0.25rem 1em;
+  overflow-wrap: anywhere;
+}
+
+.details dd > span {
+  display: inline-block;
+  margin-right: 1em;
+}
+
+/* タイトルの設定欄は保存枠の一覧と幅をそろえる */
+.title > .settings {
+  width: 100%;
+  max-width: 32rem;
+  text-align: left;
 }

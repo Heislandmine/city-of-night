@@ -202,10 +202,12 @@ def test_受注すると契約中の対象者の状態と目標の達成状況�
     assert response.url.path == "/"
     assert "契約中の依頼 初めての朗読" in response.text
     assert "残り日数 3" in response.text
+    assert _gauges(response.text, "contract") == {
+        "体力": ({"min": "0", "max": "100", "value": "72"}, "72/100"),
+        "好感度": ({"min": "-100", "max": "100", "value": "45.5"}, "45.5"),
+    }
     contract = _section(response.text, "contract")
     for text in [
-        "体力 72/100",
-        "好感度 45.5",
         "B Lv0",
         "M Lv0",
         "好感度 40以上 達成",
@@ -221,7 +223,7 @@ def test_受注を自動保存し再起動後も契約が続く(tmp_path: Path):
     page = TestClient(create_app(tmp_path)).get("/").text
 
     assert "契約中の依頼 音合わせ" in page
-    assert "体力 90/90" in _section(page, "contract")
+    assert "体力 90/90" in _text(_section(page, "contract"))
 
 
 @pytest.mark.parametrize(
@@ -348,9 +350,88 @@ def test_拠点からセッションを開始するとカテゴリ別に固定�
         ("/session/action/enable_bgm", "22", "BGMオン"),
         ("/session/finish", "31", "セッション終了"),
     ]
-    status = _section(page, "session-status")
+    status = _text(_section(page, "session-status"))
     for text in ["アカリ", "1ターン目", "体力 100/100", "ムード 20", "好感度 30"]:
         assert text in status
+
+
+def _gauges(
+    html: str, section_id: str = "session-status"
+) -> dict[str, tuple[dict[str, str], str]]:
+    """ゲージを {項目名: (meter要素の属性, 併記した数値)} で返す。"""
+    status = _section(html, section_id)
+    gauges = {}
+    for label, attributes, text in re.findall(
+        r'<li class="gauge"><span class="label">(.+?)</span>\s*'
+        r"<meter([^>]*)>.*?</meter>\s*<span class=\"value\">(.+?)</span></li>",
+        status,
+        re.DOTALL,
+    ):
+        gauges[label] = (dict(re.findall(r'(\w+)="([^"]*)"', attributes)), text)
+    return gauges
+
+
+def test_上限のある値はゲージと数値を併記し好感度は未確定の増減を区別する(
+    tmp_path: Path,
+):
+    client = _start_session(tmp_path)
+
+    assert _gauges(client.get("/").text) == {
+        "体力": ({"min": "0", "max": "100", "value": "100"}, "100/100"),
+        "ムード": ({"min": "0", "max": "100", "value": "20"}, "20"),
+        "好感度": ({"min": "-100", "max": "100", "value": "30"}, "30"),
+        "潤滑": ({"min": "0", "max": "1", "value": "0"}, "0%"),
+    }
+    talked = _gauges(client.post("/session/action/talk").text)
+    assert talked["体力"] == ({"min": "0", "max": "100", "value": "95"}, "95/100")
+    assert talked["ムード"] == ({"min": "0", "max": "100", "value": "60"}, "60")
+    # 好感度の増減はセッション終了まで確定しないため、開始時の値に併記する
+    assert talked["好感度"] == (
+        {"min": "-100", "max": "100", "value": "35"},
+        "30（+5）",
+    )
+
+
+def _text(html: str) -> str:
+    """タグを除き、画面に見える文字を空白1つで区切って返す。"""
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
+
+
+def _details(html: str) -> tuple[list[list[str]], dict[str, str]]:
+    """詳細欄の部位別の表の各行と、それ以外の {見出し: 内容} を返す。"""
+    match = re.search(r'<details id="details".*?</details>', html, re.DOTALL)
+    assert match is not None, "#details がない"
+    rows = [
+        [_text(cell) for cell in re.findall(r"<t[hd]>(.*?)</t[hd]>", row)]
+        for row in re.findall(r"<tr>(.*?)</tr>", match.group(), re.DOTALL)
+    ]
+    items = re.findall(r"<dt>(.*?)</dt>\s*<dd>(.*?)</dd>", match.group(), re.DOTALL)
+    return rows, {_text(term): _text(value) for term, value in items}
+
+
+def test_詳細欄に部位別の快感と経験と成長と成果と目標の達成状況を表示する(
+    tmp_path: Path,
+):
+    client = _start_session(tmp_path)
+    client.post("/session/action/talk")
+
+    rows, items = _details(client.post("/session/action/kiss").text)
+
+    assert rows == [
+        ["", "累積快感", "経験", "獲得経験"],
+        ["B", "0", "0", "0"],
+        ["C", "0", "0", "0"],
+        ["V", "0", "0", "0"],
+        ["A", "0", "0", "0"],
+        ["M", "0.055", "0", "5.5"],
+    ]
+    assert items == {
+        "アビリティ": "B Lv0 C Lv0 V Lv0 A Lv0 M Lv0",
+        "素質": "なし",
+        "刻印": "なし",
+        "セッション成果": "好感度 +15",
+        "依頼の目標": "好感度 40以上 未達成 Mアビリティ Lv1以上 未達成",
+    }
 
 
 def test_コマンドを実行するとターンが進み装着と解除は同じ番号を共有する(tmp_path: Path):
@@ -555,10 +636,22 @@ def test_終了すると変化した成果を表示する(tmp_path: Path):
     client = _start_session(tmp_path)
     client.post("/session/action/talk")
 
-    result = _section(client.post("/session/finish").text, "session-result")
+    finished = client.post("/session/finish").text
+    result = _section(finished, "session-result")
 
-    assert "好感度  30  +5  35" in result
-    assert "体力 95/100" in result
+    rows = [
+        [_text(cell) for cell in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row)]
+        for row in re.findall(r"<tr>(.*?)</tr>", result, re.DOTALL)
+    ]
+    assert rows == [
+        ["項目", "開始時", "増減", "確定後"],
+        ["好感度", "30", "+5", "35"],
+    ]
+    # 増減は符号と色で示す
+    assert '<td class="change up">+5</td>' in result
+    assert _gauges(finished, "session-result") == {
+        "体力": ({"min": "0", "max": "100", "value": "95"}, "95/100"),
+    }
 
 
 def test_ターン終了時に体力が負なら成果を確定し体力1で強制終了する(tmp_path: Path):
@@ -574,11 +667,11 @@ def test_ターン終了時に体力が負なら成果を確定し体力1で強�
     assert response.status_code == 200
     result = _section(response.text, "session-result")
     assert "体力が尽きたためセッションを終了しました" in result
-    assert "好感度  30  +5  35" in result
-    assert "体力 1/100" in result
+    assert "好感度 30 +5 35" in _text(result)
+    assert "体力 1/100" in _text(result)
     home = client.get("/").text
     assert "本日のセッション 実施済み" in home
-    assert "体力 1/100" in _section(home, "contract")
+    assert "体力 1/100" in _text(_section(home, "contract"))
 
 
 def test_終了時の自動保存に失敗するとセッションに戻り再試行できる(tmp_path: Path):
@@ -597,7 +690,7 @@ def test_終了時の自動保存に失敗するとセッションに戻り再�
     auto.rmdir()
     retried = client.post("/session/finish")
 
-    assert "好感度  30  +5  35" in _section(retried.text, "session-result")
+    assert "好感度 30 +5 35" in _text(_section(retried.text, "session-result"))
     assert "本日のセッション 実施済み" in TestClient(create_app(tmp_path)).get("/").text
 
 
@@ -621,7 +714,7 @@ def test_強制終了の保存に失敗すると終了だけを選べ再試行�
 
     auto.rmdir()
     result = _section(client.post("/session/finish").text, "session-result")
-    assert "体力 1/100" in result
+    assert "体力 1/100" in _text(result)
 
 
 def test_セッションがなければ終了も実行も実行不可になる(tmp_path: Path):
@@ -669,7 +762,7 @@ def test_翌日へ進むと日付と契約中の対象者の体力回復を表�
     home = client.get("/").text
     assert "2日目" in home
     assert "残り日数 2" in home
-    assert "体力 100/100" in _section(home, "contract")
+    assert "体力 100/100" in _text(_section(home, "contract"))
 
 
 def test_全達成で任意精算すると目標別の報酬と後続依頼の解放を表示する(tmp_path: Path):
@@ -838,7 +931,7 @@ def test_精算と翌日への自動保存に失敗すると操作前に戻り�
     home = client.get("/").text
     assert "1日目" in home
     assert "所持金 0" in home
-    assert "体力 60/100" in _section(home, "contract")
+    assert "体力 60/100" in _text(_section(home, "contract"))
 
     auto.rmdir()
     assert client.post(path).status_code == 200

@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>City of Night</title>
 <link rel="stylesheet" href="/static/app.css">
+<script>
+// 文字サイズは描画前に反映し、読み込み時のちらつきを防ぐ
+try { document.documentElement.dataset.fontSize = localStorage.getItem("city-of-night.font-size") ?? "medium"; } catch {}
+</script>
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>

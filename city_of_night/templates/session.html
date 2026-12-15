@@ -1,17 +1,39 @@
 {% extends "layout.html" %}
+{% from "requests.html" import goal_label %}
 {% block main %}
 <main id="screen" class="session">
 <section id="session-status" class="session-status">
 <h1>{{ session.character.name }}</h1>
 <ul class="status">
 <li>{{ session.history | length + 1 }}ターン目</li>
-<li>体力 {{ session.stamina }}/{{ session.max_stamina }}</li>
-<li>ムード {{ session.mood | number }}</li>
-<li>好感度 {{ session.character.affection | number }}</li>
-<li>潤滑 {{ session.lubrication | number(4) }}</li>
+{% set affection = session.character.affection %}{% set change = session.results.affection_change %}
+<li class="gauge"><span class="label">体力</span> <meter min="0" max="{{ session.max_stamina }}" value="{{ session.stamina }}"></meter> <span class="value">{{ session.stamina }}/{{ session.max_stamina }}</span></li>
+<li class="gauge"><span class="label">ムード</span> <meter min="0" max="100" value="{{ session.mood | number }}"></meter> <span class="value">{{ session.mood | number }}</span></li>
+{# 好感度の増減はセッション終了まで確定しないため、開始時の値に併記する #}
+<li class="gauge"><span class="label">好感度</span> <meter min="-100" max="100" value="{{ [-100, [100, affection + change] | min] | max | number }}"></meter> <span class="value">{{ affection | number }}{% if change %}（{{ change | signed }}）{% endif %}</span></li>
+<li class="gauge"><span class="label">潤滑</span> <meter min="0" max="1" value="{{ session.lubrication | number(4) }}"></meter> <span class="value">{{ (session.lubrication * 100) | number }}%</span></li>
 <li>装着 {{ session.equipped | join("・") or "なし" }}</li>
 <li>環境 {{ session.environment | sort | join("・") or "なし" }}</li>
 </ul>
+<details id="details" class="details">
+<summary>詳細</summary>
+<table class="parts">
+<tr><th></th><th>累積快感</th><th>経験</th><th>獲得経験</th></tr>
+{% for part, pleasure in session.pleasure.items() %}<tr><th>{{ part }}</th><td>{{ pleasure | number(4) }}</td><td>{{ session.character.experience[part] | number }}</td><td>{{ session.results.gained_experience[part] | number }}</td></tr>
+{% endfor %}</table>
+<dl>
+<dt>アビリティ</dt>
+<dd>{% for name, level in session.character.ability_levels.items() %}<span>{{ name }} Lv{{ level }}</span> {% endfor %}</dd>
+<dt>素質</dt>
+<dd>{{ session.character.traits | join("・") or "なし" }}</dd>
+<dt>刻印</dt>
+<dd>{{ session.character.marks | join("・") or "なし" }}</dd>
+<dt>セッション成果</dt>
+<dd>好感度 {{ change | signed }}</dd>
+{% if contract %}<dt>依頼の目標</dt>
+<dd><ul class="goals">{% for goal, achieved in zip(contract.offer.goals, contract.achieved) %}<li>{{ goal_label(goal) }} {{ "達成" if achieved else "未達成" }}</li>{% endfor %}</ul></dd>{% endif %}
+</dl>
+</details>
 </section>
 {# 実行直後で口上が複数あれば、最初の口上から送る。それ以外は最後の口上だけを見せる #}
 {% set waiting = played is not none and log and log[-1].entries | length > 1 %}
@@ -50,11 +72,6 @@
 </ul>
 {% endfor %}
 </section>
-<details id="settings" class="settings">
-<summary>設定</summary>
-<p><label for="setting-mode">口上の表示</label> <select id="setting-mode"><option value="instant">即時</option><option value="typewriter">タイプライター</option></select></p>
-<p><label for="setting-speed">速度</label> <select id="setting-speed"><option value="slow">遅い</option><option value="normal" selected>普通</option><option value="fast">速い</option></select></p>
-<p><label><input type="checkbox" id="setting-debug"> デバッグ表示</label></p>
-</details>
+{% with dialogue_settings = true %}{% include "settings.html" %}{% endwith %}
 </main>
 {% endblock %}

@@ -224,9 +224,11 @@ document.addEventListener("click", (event) => {
 
 // ブラウザごとの表示設定。ローカルストレージに保存し、端末間では同期しない。
 const SETTINGS = {
+  fontSize: { key: "city-of-night.font-size", fallback: "medium" },
   mode: { key: "city-of-night.dialogue-mode", fallback: "instant" },
   speed: { key: "city-of-night.dialogue-speed", fallback: "normal" },
   debug: { key: "city-of-night.debug", fallback: "off" },
+  details: { key: "city-of-night.details", fallback: "closed" },
 };
 const CHARS_PER_SECOND = { slow: 15, normal: 30, fast: 60 };
 
@@ -249,6 +251,11 @@ function storeSetting(name, value) {
 
 function applySettings() {
   document.documentElement.dataset.debug = setting("debug");
+  document.documentElement.dataset.fontSize = setting("fontSize");
+  const fontSize = document.getElementById("setting-font-size");
+  if (fontSize) fontSize.value = setting("fontSize");
+  const details = document.getElementById("details");
+  if (details) details.open = setting("details") === "open";
   const mode = document.getElementById("setting-mode");
   if (mode) mode.value = setting("mode");
   const speed = document.getElementById("setting-speed");
@@ -260,11 +267,18 @@ function applySettings() {
 
 document.addEventListener("change", (event) => {
   const target = event.target;
-  if (target.id === "setting-mode") storeSetting("mode", target.value);
+  if (target.id === "setting-font-size") storeSetting("fontSize", target.value);
+  else if (target.id === "setting-mode") storeSetting("mode", target.value);
   else if (target.id === "setting-speed") storeSetting("speed", target.value);
   else if (target.id === "setting-debug") storeSetting("debug", target.checked ? "on" : "off");
   else return;
   applySettings();
+});
+// 詳細欄の開閉も設定として残す。toggle イベントは開閉の後に遅れて届き、
+// 直後の再読み込みで失われるため、見出しを押した時点で開閉後の状態を保存する
+document.addEventListener("click", (event) => {
+  const summary = event.target.closest?.("#details > summary");
+  if (summary) storeSetting("details", summary.parentElement.open ? "closed" : "open");
 });
 document.addEventListener("htmx:afterSwap", applySettings);
 

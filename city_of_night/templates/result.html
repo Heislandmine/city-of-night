@@ -4,12 +4,16 @@
 <section id="session-result" class="session-result">
 <h1>セッション結果</h1>
 {% if forced %}<p class="message" role="status">体力が尽きたためセッションを終了しました</p>{% endif %}
-<ul class="result-lines">
-{% for line in lines %}<li>{{ line }}</li>
-{% endfor %}
-</ul>
-{% if contract %}<p>体力 {{ contract.stamina }}/{{ contract.max_stamina }}</p>{% endif %}
+{% if rows %}<table class="result-table">
+<tr><th>項目</th><th>開始時</th><th>増減</th><th>確定後</th></tr>
+{% for row in rows %}<tr><th>{{ row.label }}</th><td>{{ row.before }}</td><td class="change {{ row.direction }}">{{ row.change }}</td><td>{{ row.after }}</td></tr>
+{% endfor %}</table>
+{% else %}<p>変更なし</p>{% endif %}
+{% if contract %}<ul class="status">
+<li class="gauge"><span class="label">体力</span> <meter min="0" max="{{ contract.max_stamina }}" value="{{ contract.stamina }}"></meter> <span class="value">{{ contract.stamina }}/{{ contract.max_stamina }}</span></li>
+</ul>{% endif %}
 <nav><a href="/" autofocus>拠点へ戻る</a></nav>
 </section>
+{% include "settings.html" %}
 </main>
 {% endblock %}
