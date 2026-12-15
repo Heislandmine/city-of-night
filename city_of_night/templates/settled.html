@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="home">
+<h1>精算結果</h1>
+{% include "settlement.html" %}
+{% if game.prototype_finished %}{% include "prototype_end.html" %}{% endif %}
+<nav><a href="/" autofocus>拠点へ戻る</a></nav>
+</main>
+{% endblock %}

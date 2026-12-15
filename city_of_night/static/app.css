@@ -59,7 +59,9 @@ body {
 .home h1,
 .slots h2,
 .requests h2,
-.contract h2 {
+.contract h2,
+.settlement h2,
+.prototype-end h2 {
   margin: 0 0 0.5rem;
   padding-bottom: 0.25rem;
   border-bottom: 1px solid var(--border);
@@ -143,8 +145,30 @@ nav {
 }
 
 .requests,
-.contract {
+.contract,
+.day-result,
+.settlement,
+.prototype-end {
   margin: 0 0 1.5rem;
+}
+
+.settlement > p,
+.prototype-end > p {
+  margin: 0 0 0.5rem;
+}
+
+.settlement .goals {
+  margin-bottom: 0.5rem;
+}
+
+/* 拠点の「セッション開始」「翌日へ」を横に並べる */
+.home > form {
+  display: inline-block;
+  margin: 0 0.5rem 1.5rem 0;
+}
+
+.contract form {
+  margin-top: 0.5rem;
 }
 
 .contract > p {

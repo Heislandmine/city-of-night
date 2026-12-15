@@ -8,7 +8,7 @@ from fastapi.templating import Jinja2Templates
 
 from .commands import FINISH, command_menu, find_item
 from .formatting import LogTurn, number, play_logged, result_lines
-from .game import Game, Slot, has_save, load_game, new_game, saved_slots
+from .game import Game, Offer, Slot, has_save, load_game, new_game, saved_slots
 
 _PACKAGE = Path(__file__).parent
 
@@ -140,6 +140,67 @@ def create_app(save_dir: Path) -> FastAPI:
             },
         )
 
+    def _refuse(request: Request, game: Game, message: str) -> HTMLResponse:
+        """拠点の操作を拒否し、現在の画面に理由を添えて返す。"""
+        if game.session is not None:
+            return session_page(request, game, message, 409)
+        return home_page(request, game, message, 409)
+
+    @app.post("/next-day", response_model=None)
+    def next_day(request: Request) -> Response:
+        game = shared.get("game")
+        if game is None:
+            return RedirectResponse("/", status_code=303)
+        contract = game.current_contract()
+        offers = game.available_requests()
+        before = contract and contract.stamina
+        try:
+            settlement = game.next_day()
+        except ValueError as error:
+            return _refuse(request, game, f"進められません：{error}")
+        except OSError:
+            message = "自動保存に失敗しました。もう一度翌日へ進んでください"
+            return home_page(request, game, message, 503)
+        recovery = None
+        if contract is not None:
+            # 受注前の情報を伏せるため、回復は契約中だった対象者だけ示す
+            key = game.definitions.requests[contract.offer.id].character_id
+            recovery = (before, game.people[key].stamina, contract.max_stamina)
+        return templates.TemplateResponse(
+            request,
+            "day.html",
+            {
+                "game": game,
+                "contract": contract,
+                "recovery": recovery,
+                "settlement": settlement,
+                "unlocked": _unlocked(offers, game),
+            },
+        )
+
+    @app.post("/settle", response_model=None)
+    def settle(request: Request) -> Response:
+        game = shared.get("game")
+        if game is None:
+            return RedirectResponse("/", status_code=303)
+        before = game.available_requests()
+        try:
+            settlement = game.settle()
+        except ValueError as error:
+            return _refuse(request, game, f"精算できません：{error}")
+        except OSError:
+            message = "自動保存に失敗しました。もう一度精算してください"
+            return home_page(request, game, message, 503)
+        return templates.TemplateResponse(
+            request,
+            "settled.html",
+            {
+                "game": game,
+                "settlement": settlement,
+                "unlocked": _unlocked(before, game),
+            },
+        )
+
     @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:
         return title_page(request)
@@ -192,6 +253,12 @@ def create_app(save_dir: Path) -> FastAPI:
         )
 
     return app
+
+
+def _unlocked(before: list[Offer], game: Game) -> list[Offer]:
+    """精算で新しく候補に加わった依頼を返す。"""
+    known = {offer.id for offer in before}
+    return [offer for offer in game.available_requests() if offer.id not in known]
 
 
 def _parse_slot(text: str) -> Slot:

@@ -1,0 +1,16 @@
+{% from "requests.html" import goal_label %}
+<section id="settlement" class="settlement">
+<h2>精算</h2>
+<p>{{ settlement.offer.title }} {{ "全達成" if settlement.completed else ("部分達成" if true in settlement.achieved else "未達成") }}</p>
+<ul class="goals">
+{% for goal, achieved in zip(settlement.offer.goals, settlement.achieved) %}<li>{{ goal_label(goal) }} {{ "達成" if achieved else "未達成" }} {{ goal.reward if achieved else 0 }} G</li>
+{% endfor %}
+</ul>
+<ul class="status">
+{% if settlement.completed and settlement.offer.bonus %}<li>全達成ボーナス {{ settlement.offer.bonus }} G</li>{% endif %}
+<li>支払額 {{ settlement.payment }} G</li>
+<li>所持金 {{ game.money }}</li>
+</ul>
+{% for offer in unlocked %}<p>新しい依頼 {{ offer.title }}</p>
+{% endfor %}
+</section>

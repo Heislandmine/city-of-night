@@ -575,3 +575,77 @@ def test_デバッグ表示で判定と補正の計算過程をログに出し�
     finally:
         context.close()
         other.close()
+
+
+def _accept(page: Page, title: str, touch: bool) -> None:
+    offer = page.locator("#requests").get_by_role("listitem").filter(has_text=title)
+    _press(offer.get_by_text(title, exact=True), touch)
+    _press(offer.get_by_role("button", name="受注"), touch)
+    expect(page.get_by_text(f"契約中の依頼 {title}", exact=True)).to_be_visible()
+
+
+def _next_day(page: Page, touch: bool) -> None:
+    _press(page.get_by_role("button", name="翌日へ"), touch)
+    expect(page.locator("#day-result")).to_be_visible()
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_翌日へ進み任意精算と満了時の自動精算の結果から拠点に戻れる(
+    browser: Browser, fresh_url: str, viewport
+):
+    size = VIEWPORTS[viewport]
+    touch = size["touch"]
+    context = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        page.goto(fresh_url)
+        _press(page.get_by_role("button", name="新規開始"), touch)
+        _accept(page, "初めての朗読", touch)
+
+        _next_day(page, touch)
+        result = page.locator("#day-result")
+        expect(result).to_contain_text("2日目になりました")
+        expect(result).to_contain_text("アカリ 体力 100 → 100/100")
+        _assert_fits(page, size["width"])
+        _press(page.get_by_role("link", name="拠点へ戻る"), touch)
+        expect(page.get_by_text("残り日数 2", exact=True)).to_be_visible()
+
+        # 任意精算は、取り消すと送信しない
+        dialogs: list[str] = []
+
+        def dismiss(dialog: Dialog) -> None:
+            dialogs.append(dialog.message)
+            dialog.dismiss()
+
+        settle = page.locator("#contract").get_by_role("button", name="精算")
+        page.once("dialog", dismiss)
+        _press(settle, touch)
+        expect(page.locator("#contract")).to_be_visible()
+        assert dialogs == ["未達成の目標があります。この依頼を精算しますか？"]
+
+        page.once("dialog", lambda dialog: dialog.accept())
+        _press(settle, touch)
+        settlement = page.locator("#settlement")
+        expect(settlement).to_contain_text("初めての朗読 未達成")
+        expect(settlement).to_contain_text("支払額 0 G")
+        _assert_fits(page, size["width"])
+        _press(page.get_by_role("link", name="拠点へ戻る"), touch)
+        expect(page.get_by_text("契約中の依頼 なし", exact=True)).to_be_visible()
+
+        # 2日目に3日間の依頼を受注すると、4日目に翌日へ進むと満了する
+        _accept(page, "夜景の下見", touch)
+        for _ in range(2):
+            _next_day(page, touch)
+            expect(page.locator("#settlement")).to_have_count(0)
+            _press(page.get_by_role("link", name="拠点へ戻る"), touch)
+        _next_day(page, touch)
+        expect(page.locator("#day-result")).to_contain_text("5日目になりました")
+        expect(page.locator("#settlement")).to_contain_text("夜景の下見 未達成")
+        _assert_fits(page, size["width"])
+        _press(page.get_by_role("link", name="拠点へ戻る"), touch)
+        expect(page.get_by_text("契約中の依頼 なし", exact=True)).to_be_visible()
+        expect(page.get_by_text("所持金 0", exact=True)).to_be_visible()
+        assert problems == []
+    finally:
+        context.close()
