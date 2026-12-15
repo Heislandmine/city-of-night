@@ -310,3 +310,185 @@ def test_再登場した人物の状態は受注前のHTMLと拒否の応答に�
     _assert_hides_private(page)
     assert rejected.status_code == 409
     _assert_hides_private(rejected.text)
+
+
+def _start_session(tmp_path: Path) -> TestClient:
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+    client.post("/accept/akari1")
+    client.post("/session/start")
+    return client
+
+
+def _commands(html: str) -> list[tuple[str, str, str]]:
+    """コマンド一覧の（番号, 表示名, 送信先）を表示順に返す。"""
+    return re.findall(
+        r'hx-post="(/session/[^"]+)".*?data-number="(\d+)"[^>]*>\s*\d+ ([^<]+?)\s*</button>',
+        _section(html, "commands"),
+        re.DOTALL,
+    )
+
+
+def test_拠点からセッションを開始するとカテゴリ別に固定番号のコマンドを表示する(
+    tmp_path: Path,
+):
+    client = _start_session(tmp_path)
+
+    page = client.get("/").text
+
+    commands = _section(page, "commands")
+    headings = re.findall(r"<h3>(.+?)</h3>", commands)
+    assert headings == ["基本", "装着", "環境", "その他"]
+    assert _commands(page) == [
+        ("/session/action/talk", "1", "会話"),
+        ("/session/action/kiss", "2", "キス"),
+        ("/session/action/equip_perfume", "11", "香水装着"),
+        ("/session/action/equip_accessory", "12", "アクセサリー装着"),
+        ("/session/action/enable_light", "21", "照明オン"),
+        ("/session/action/enable_bgm", "22", "BGMオン"),
+        ("/session/finish", "31", "セッション終了"),
+    ]
+    status = _section(page, "session-status")
+    for text in ["アカリ", "1ターン目", "体力 100/100", "ムード 20", "好感度 30"]:
+        assert text in status
+
+
+def test_コマンドを実行するとターンが進み装着と解除は同じ番号を共有する(tmp_path: Path):
+    client = _start_session(tmp_path)
+
+    response = client.post("/session/action/equip_perfume")
+
+    assert response.status_code == 200
+    status = _section(response.text, "session-status")
+    assert "2ターン目" in status
+    assert "装着 香水" in status
+    assert ("/session/action/remove_perfume", "11", "香水解除") in _commands(
+        response.text
+    )
+    assert "/session/action/equip_perfume" not in response.text
+    assert "2ターン目" in client.get("/").text
+
+
+def test_処理時点で選べないコマンドは実行不可としてターンを進めない(tmp_path: Path):
+    client = _start_session(tmp_path)
+    client.post("/session/action/equip_perfume")
+
+    response = client.post("/session/action/equip_perfume")
+
+    assert response.status_code == 409
+    assert "実行できません：現在は選べないコマンドです" in response.text
+    assert "2ターン目" in _section(response.text, "session-status")
+
+
+def test_判定に失敗したコマンドは実行失敗としてターンを消費する(tmp_path: Path):
+    client = _start_session(tmp_path)
+
+    response = client.post("/session/action/kiss")
+
+    assert response.status_code == 200
+    assert "キス 失敗" in _section(response.text, "last-turn")
+    assert "2ターン目" in _section(response.text, "session-status")
+
+
+def test_行動せずに終了すると成果を表示し拠点で実施済みになる(tmp_path: Path):
+    client = _start_session(tmp_path)
+
+    response = client.post("/session/finish")
+
+    assert response.status_code == 200
+    result = _section(response.text, "session-result")
+    assert "変更なし" in result
+    assert 'href="/"' in result
+    home = TestClient(create_app(tmp_path)).get("/").text
+    assert "本日のセッション 実施済み" in home
+    assert "セッション開始" not in home
+
+
+def test_終了すると変化した成果を表示する(tmp_path: Path):
+    client = _start_session(tmp_path)
+    client.post("/session/action/talk")
+
+    result = _section(client.post("/session/finish").text, "session-result")
+
+    assert "好感度  30  +5  35" in result
+    assert "体力 95/100" in result
+
+
+def test_ターン終了時に体力が負なら成果を確定し体力1で強制終了する(tmp_path: Path):
+    saved = game.new_game(save_dir=tmp_path)
+    saved.update_person(saved.people["akari"].character, 3)
+    saved.autosave()
+    client = TestClient(create_app(tmp_path))
+    client.post("/accept/akari1")
+    client.post("/session/start")
+
+    response = client.post("/session/action/talk")
+
+    assert response.status_code == 200
+    result = _section(response.text, "session-result")
+    assert "体力が尽きたためセッションを終了しました" in result
+    assert "好感度  30  +5  35" in result
+    assert "体力 1/100" in result
+    home = client.get("/").text
+    assert "本日のセッション 実施済み" in home
+    assert "体力 1/100" in _section(home, "contract")
+
+
+def test_終了時の自動保存に失敗するとセッションに戻り再試行できる(tmp_path: Path):
+    client = _start_session(tmp_path)
+    client.post("/session/action/talk")
+    auto = tmp_path / "auto.json"
+    auto.unlink()
+    auto.mkdir()
+
+    response = client.post("/session/finish")
+
+    assert response.status_code == 503
+    assert "自動保存に失敗しました。もう一度終了してください" in response.text
+    assert "2ターン目" in _section(client.get("/").text, "session-status")
+
+    auto.rmdir()
+    retried = client.post("/session/finish")
+
+    assert "好感度  30  +5  35" in _section(retried.text, "session-result")
+    assert "本日のセッション 実施済み" in TestClient(create_app(tmp_path)).get("/").text
+
+
+def test_強制終了の保存に失敗すると終了だけを選べ再試行できる(tmp_path: Path):
+    saved = game.new_game(save_dir=tmp_path)
+    saved.update_person(saved.people["akari"].character, 3)
+    saved.autosave()
+    client = TestClient(create_app(tmp_path))
+    client.post("/accept/akari1")
+    client.post("/session/start")
+    auto = tmp_path / "auto.json"
+    auto.unlink()
+    auto.mkdir()
+
+    response = client.post("/session/action/talk")
+
+    assert response.status_code == 503
+    assert "自動保存に失敗しました。もう一度終了してください" in response.text
+    assert _commands(response.text) == [("/session/finish", "31", "セッション終了")]
+    assert "data-confirm" not in _section(response.text, "commands")
+
+    auto.rmdir()
+    result = _section(client.post("/session/finish").text, "session-result")
+    assert "体力 1/100" in result
+
+
+def test_セッションがなければ終了も実行も実行不可になる(tmp_path: Path):
+    client = TestClient(create_app(tmp_path))
+    client.post("/new")
+
+    for path in ["/session/finish", "/session/action/talk"]:
+        response = client.post(path)
+        assert response.status_code == 409
+        assert "実行できません：進行中のセッションがありません" in response.text
+
+
+def test_契約中で未実施のときだけ拠点にセッション開始を表示する(tmp_path: Path):
+    client = TestClient(create_app(tmp_path))
+    assert "/session/start" not in client.post("/new").text
+
+    assert 'action="/session/start"' in client.post("/accept/akari1").text

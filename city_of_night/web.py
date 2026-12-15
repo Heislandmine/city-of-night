@@ -6,7 +6,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .formatting import number
+from . import Response as TurnResponse
+from .commands import FINISH, command_menu, find_item
+from .formatting import number, result_lines
 from .game import Game, Slot, has_save, load_game, new_game, saved_slots
 
 _PACKAGE = Path(__file__).parent
@@ -22,6 +24,8 @@ def create_app(save_dir: Path) -> FastAPI:
     templates.env.globals["zip"] = zip
     # 全端末で共有する進行中のゲーム
     shared: dict[str, Game] = {}
+    # 直前のターンの応答。口上とログの扱いは今後の工程で広げる
+    turns: list[TurnResponse] = []
     if has_save(save_dir):
         shared["game"] = load_game(save_dir)
 
@@ -47,7 +51,88 @@ def create_app(save_dir: Path) -> FastAPI:
         game = shared.get("game")
         if game is None:
             return title_page(request)
+        if game.session is not None:
+            return session_page(request, game)
         return home_page(request, game)
+
+    def session_page(
+        request: Request, game: Game, message: str | None = None, status: int = 200
+    ) -> HTMLResponse:
+        session = game.session
+        assert session is not None
+        return templates.TemplateResponse(
+            request,
+            "session.html",
+            {
+                "session": session,
+                "menu": command_menu(session),
+                "turn": turns[-1] if turns else None,
+                "notice": message,
+            },
+            status_code=status,
+        )
+
+    @app.post("/session/start", response_model=None)
+    def start_session(request: Request) -> Response:
+        game = shared.get("game")
+        if game is None:
+            return RedirectResponse("/", status_code=303)
+        try:
+            game.start_session()
+        except ValueError as error:
+            return home_page(request, game, f"開始できません：{error}", 409)
+        turns.clear()
+        return RedirectResponse("/", status_code=303)
+
+    @app.post("/session/action/{action_id}", response_class=HTMLResponse)
+    def act(request: Request, action_id: str) -> HTMLResponse:
+        game = shared.get("game")
+        if game is None:
+            return title_page(request)
+        session = game.session
+        if session is None:
+            message = "実行できません：進行中のセッションがありません"
+            return home_page(request, game, message, 409)
+        item = find_item(session, action_id)
+        if item is None or item.action_id == FINISH:
+            message = "実行できません：現在は選べないコマンドです"
+            return session_page(request, game, message, 409)
+        turns[:] = [session.play_turn(item.name)]
+        if session.exhausted:
+            return finish_page(request, game)
+        return session_page(request, game)
+
+    @app.post("/session/finish", response_class=HTMLResponse)
+    def finish(request: Request) -> HTMLResponse:
+        game = shared.get("game")
+        if game is None:
+            return title_page(request)
+        if game.session is None:
+            message = "実行できません：進行中のセッションがありません"
+            return home_page(request, game, message, 409)
+        return finish_page(request, game)
+
+    def finish_page(request: Request, game: Game) -> HTMLResponse:
+        """セッションを終了して成果を表示する。保存に失敗したらセッションに戻す。"""
+        session = game.session
+        assert session is not None
+        before = session.character
+        forced = session.exhausted
+        try:
+            after = game.finish_session()
+        except OSError:
+            message = "自動保存に失敗しました。もう一度終了してください"
+            return session_page(request, game, message, 503)
+        turns.clear()
+        return templates.TemplateResponse(
+            request,
+            "result.html",
+            {
+                "lines": list(result_lines(before, after)),
+                "forced": forced,
+                "contract": game.current_contract(),
+            },
+        )
 
     @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:

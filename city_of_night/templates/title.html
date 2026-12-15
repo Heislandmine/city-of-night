@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% block main %}
-<main class="title">
+<main id="screen" class="title">
 <h1>City of Night</h1>
 <form method="post" action="/new"{% if playing %} data-confirm="進行中のゲームを破棄して新規開始しますか？"{% endif %}>
 <button type="submit">新規開始</button>

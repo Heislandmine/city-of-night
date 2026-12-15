@@ -1,0 +1,15 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="home">
+<section id="session-result" class="session-result">
+<h1>セッション結果</h1>
+{% if forced %}<p class="message" role="status">体力が尽きたためセッションを終了しました</p>{% endif %}
+<ul class="result-lines">
+{% for line in lines %}<li>{{ line }}</li>
+{% endfor %}
+</ul>
+{% if contract %}<p>体力 {{ contract.stamina }}/{{ contract.max_stamina }}</p>{% endif %}
+<nav><a href="/" autofocus>拠点へ戻る</a></nav>
+</section>
+</main>
+{% endblock %}
