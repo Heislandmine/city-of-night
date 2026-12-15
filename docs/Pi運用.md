@@ -34,11 +34,12 @@ uvのインストール後に `uv` が見つからない場合は、ログイン
 sudo cp ~/city-of-night/deploy/city-of-night@.service /etc/systemd/system/
 sudo systemd-analyze verify "/etc/systemd/system/city-of-night@$(id -un).service"
 sudo systemctl daemon-reload
-sudo systemctl enable --now "city-of-night@$(id -un).service"
-curl --fail http://127.0.0.1:8000/
+sudo systemctl enable "city-of-night@$(id -un).service"
+sudo systemctl restart "city-of-night@$(id -un).service"
+curl --fail http://127.0.0.1:8000/city-of-night/
 ```
 
-最後のコマンドでタイトル画面のHTMLが返れば起動している。状態は `systemctl status "city-of-night@$(id -un).service"`、ログは `journalctl --unit "city-of-night@$(id -un).service"` で確認する。ユニットファイルを更新したときは、再度コピーして `daemon-reload` を実行する。
+最後のコマンドでタイトル画面のHTMLが返れば起動している。状態は `systemctl status "city-of-night@$(id -un).service"`、ログは `journalctl --unit "city-of-night@$(id -un).service"` で確認する。`enable --now` はすでに動いているサービスを再起動せず、古いコードや設定のまま動き続けるため、登録をやり直すときも含めて必ず `restart` を実行する。起動中のコマンドラインは `systemctl status` の `CGroup` で確認できる。ユニットファイルを更新したときは、再度コピーして `daemon-reload` と `restart` を実行する。
 
 ## Tailscaleでの接続
 
