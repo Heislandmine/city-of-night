@@ -1,0 +1,40 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="session">
+<section id="session-status" class="session-status">
+<h1>{{ session.character.name }}</h1>
+<ul class="status">
+<li>{{ session.history | length + 1 }}ターン目</li>
+<li>体力 {{ session.stamina }}/{{ session.max_stamina }}</li>
+<li>ムード {{ session.mood | number }}</li>
+<li>好感度 {{ session.character.affection | number }}</li>
+<li>潤滑 {{ session.lubrication | number(4) }}</li>
+<li>装着 {{ session.equipped | join("・") or "なし" }}</li>
+<li>環境 {{ session.environment | sort | join("・") or "なし" }}</li>
+</ul>
+</section>
+{% if turn %}
+<section id="last-turn" class="last-turn">
+<h2>直前のターン</h2>
+<ul>
+{% for auto in turn.automatic %}<li>【自動】{{ auto.name }} {{ auto.line }}</li>
+{% endfor %}<li>{{ turn.action.name }} {{ "成功" if turn.action.success else "失敗" }} {{ turn.line }}</li>
+</ul>
+</section>
+{% endif %}
+{% if notice %}<p class="message" role="alert">{{ notice }}</p>{% endif %}
+<section id="commands" class="commands">
+<h2>コマンド</h2>
+<p id="number-input" class="number-input" hidden>番号 <output></output></p>
+{% for category in menu if category.items %}
+<h3>{{ category.title }}</h3>
+<ul>
+{% for item in category.items %}
+{% set path = '/session/finish' if item.action_id == 'finish' else '/session/action/' ~ item.action_id %}
+<li><form method="post" action="{{ path }}" hx-post="{{ path }}" hx-target="#screen" hx-select="#screen" hx-swap="outerHTML"{% if item.action_id == 'finish' and not session.exhausted %} data-confirm="セッションを終了しますか？"{% endif %}><button type="submit" data-number="{{ item.number }}">{{ item.number }} {{ item.name }}</button></form></li>
+{% endfor %}
+</ul>
+{% endfor %}
+</section>
+</main>
+{% endblock %}

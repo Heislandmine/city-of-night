@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% block main %}
-<main class="home">
+<main id="screen" class="home">
 <h1>拠点</h1>
 {% if notice %}<p class="message" role="alert">{{ notice }}</p>{% endif %}
 {% set contract = game.current_contract() %}
@@ -12,6 +12,7 @@
 <li>本日のセッション {{ "実施済み" if game.session_done else "未実施" }}</li>
 </ul>
 {% if contract %}{% include "contract.html" %}{% endif %}
+{% if contract and not game.session_done %}<form method="post" action="/session/start"><button type="submit">セッション開始</button></form>{% endif %}
 {% set offers = game.available_requests() %}
 {% include "requests.html" %}
 {% with saving = true %}{% include "slots.html" %}{% endwith %}

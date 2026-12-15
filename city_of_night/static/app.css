@@ -192,3 +192,80 @@ nav {
 .requests p {
   overflow-wrap: anywhere;
 }
+
+.session {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.session h1,
+.session h2,
+.session-result h1 {
+  margin: 0 0 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 1.25rem;
+  font-weight: normal;
+}
+
+.session .status {
+  margin-bottom: 1rem;
+}
+
+.last-turn {
+  margin: 0 0 1rem;
+}
+
+.last-turn ul,
+.result-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.commands h3 {
+  margin: 0.75rem 0 0.25rem;
+  color: var(--accent);
+  font-size: 1rem;
+  font-weight: normal;
+}
+
+.commands ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.commands form {
+  margin: 0;
+}
+
+.commands button {
+  width: 100%;
+  text-align: left;
+}
+
+.commands button.match {
+  border-color: var(--accent);
+  background: #3a4a58;
+}
+
+.number-input {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+}
+
+.number-input[hidden] {
+  display: none;
+}
+
+.session-result {
+  max-width: 32rem;
+}

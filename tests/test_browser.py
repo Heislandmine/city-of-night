@@ -266,3 +266,139 @@ def test_拠点で依頼の詳細を開いて受注し育成目標を確認で�
         assert problems == []
     finally:
         context.close()
+
+
+def _start_session(page: Page, url: str, touch: bool) -> None:
+    page.goto(url)
+    _press(page.get_by_role("button", name="新規開始"), touch)
+    offer = (
+        page.locator("#requests").get_by_role("listitem").filter(has_text="夜景の下見")
+    )
+    _press(offer.get_by_text("夜景の下見", exact=True), touch)
+    _press(offer.get_by_role("button", name="受注"), touch)
+    _press(page.get_by_role("button", name="セッション開始"), touch)
+    expect(page.get_by_text("1ターン目", exact=True)).to_be_visible()
+
+
+def _command(page: Page, number: int) -> Locator:
+    return page.locator(f'#commands button[data-number="{number}"]')
+
+
+@pytest.mark.parametrize(
+    "viewport", [name for name, size in VIEWPORTS.items() if not size["touch"]]
+)
+def test_キーボードだけで番号入力と矢印でコマンドを実行しセッションを終える(
+    browser: Browser, fresh_url: str, viewport
+):
+    context = _new_context(browser, viewport)
+    other = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        _start_session(page, fresh_url, False)
+        keyboard = page.keyboard
+        number_input = page.locator("#number-input")
+        expect(number_input).to_be_hidden()
+
+        keyboard.press("1")
+        expect(number_input).to_be_visible()
+        expect(number_input).to_contain_text("1")
+        expect(_command(page, 1)).to_have_class(re.compile(r"\bmatch\b"))
+        keyboard.press("1")
+        expect(number_input).to_contain_text("11")
+        expect(_command(page, 11)).to_have_class(re.compile(r"\bmatch\b"))
+        expect(_command(page, 1)).not_to_have_class(re.compile(r"\bmatch\b"))
+        keyboard.press("Backspace")
+        expect(_command(page, 1)).to_have_class(re.compile(r"\bmatch\b"))
+        keyboard.press("Escape")
+        expect(number_input).to_be_hidden()
+        expect(_command(page, 1)).not_to_have_class(re.compile(r"\bmatch\b"))
+
+        # 複数桁の番号をEnterで確定すると、同じ番号のまま解除に変わる
+        keyboard.type("11")
+        keyboard.press("Enter")
+        expect(page.get_by_text("2ターン目", exact=True)).to_be_visible()
+        expect(_command(page, 11)).to_have_text("11 香水解除")
+        expect(number_input).to_be_hidden()
+
+        # 矢印で選んでEnterで実行する
+        keyboard.press("ArrowDown")
+        expect(_command(page, 1)).to_be_focused()
+        keyboard.press("Enter")
+        expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+
+        # 別の端末で同じターンに戻る
+        second = other.new_page()
+        problems += _watch(second)
+        second.goto(fresh_url)
+        expect(second.get_by_text("3ターン目", exact=True)).to_be_visible()
+
+        # 確認を取り消すと終了しない
+        dialogs: list[str] = []
+
+        def dismiss(dialog: Dialog) -> None:
+            dialogs.append(dialog.message)
+            dialog.dismiss()
+
+        page.once("dialog", dismiss)
+        keyboard.type("31")
+        keyboard.press("Enter")
+        expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+        assert dialogs == ["セッションを終了しますか？"]
+
+        page.once("dialog", lambda dialog: dialog.accept())
+        keyboard.type("31")
+        keyboard.press("Enter")
+        expect(page.get_by_role("heading", name="セッション結果")).to_be_visible()
+        expect(page.get_by_role("link", name="拠点へ戻る")).to_be_focused()
+        keyboard.press("Enter")
+        expect(page.get_by_text("本日のセッション 実施済み")).to_be_visible()
+        assert problems == []
+    finally:
+        context.close()
+        other.close()
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_クリックやタップでコマンドを実行し古い画面の操作は実行不可を示す(
+    browser: Browser, fresh_url: str, viewport
+):
+    size = VIEWPORTS[viewport]
+    touch = size["touch"]
+    context = _new_context(browser, viewport)
+    other = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        _start_session(page, fresh_url, touch)
+        _assert_fits(page, size["width"])
+        stale = other.new_page()
+        problems += _watch(stale)
+        stale.goto(fresh_url)
+
+        _press(_command(page, 11), touch)
+        expect(page.get_by_text("2ターン目", exact=True)).to_be_visible()
+        expect(page.locator("#session-status")).to_contain_text("装着 香水")
+
+        _press(_command(stale, 11), touch)
+        expect(stale.get_by_role("alert")).to_have_text(
+            "実行できません：現在は選べないコマンドです"
+        )
+        expect(stale.get_by_text("2ターン目", exact=True)).to_be_visible()
+        expect(_command(stale, 11)).to_have_text("11 香水解除")
+
+        _press(_command(page, 2), touch)
+        expect(page.get_by_text("3ターン目", exact=True)).to_be_visible()
+        expect(page.locator("#last-turn")).to_contain_text("キス 失敗")
+        _assert_fits(page, size["width"])
+
+        page.once("dialog", lambda dialog: dialog.accept())
+        _press(_command(page, 31), touch)
+        expect(page.get_by_role("heading", name="セッション結果")).to_be_visible()
+        _assert_fits(page, size["width"])
+        _press(page.get_by_role("link", name="拠点へ戻る"), touch)
+        expect(page.get_by_text("本日のセッション 実施済み")).to_be_visible()
+        assert problems == []
+    finally:
+        context.close()
+        other.close()
