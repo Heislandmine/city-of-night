@@ -56,6 +56,7 @@ from .formatting import LogTurn, number, play_logged, result_rows, signed
 from .game import (
     Game,
     Offer,
+    SaveIncompatible,
     Slot,
     has_save,
     load_definitions,
@@ -116,16 +117,32 @@ def create_app(
     pending: list[tuple[str, dict[str, object]]] = []
     # セッション開始とゲームへの反映を混ぜないためのロック
     game_lock = Lock()
+    # 自動枠や進行中のゲームを復元できなかった理由。ゲームを始めるかロードするまでタイトル画面に示す
+    title_notice: list[str] = []
     if has_save(save_dir):
-        shared["game"] = load_game(
-            save_dir, definitions=definitions, choose_line=choose_line
-        )
+        try:
+            shared["game"] = load_game(
+                save_dir, definitions=definitions, choose_line=choose_line
+            )
+        except SaveIncompatible as error:
+            # 開発中は旧セーブを移行しない。ファイルは残し、新規開始で上書きさせる
+            title_notice.append(
+                f"自動枠を読み込めませんでした：{error.reason}。新規開始してください"
+            )
 
-    def title_page(request: Request) -> HTMLResponse:
+    def title_page(
+        request: Request, message: str | None = None, status: int = 200
+    ) -> HTMLResponse:
+        notice = message or (title_notice[0] if title_notice else None)
         return templates.TemplateResponse(
             request,
             "title.html",
-            {"playing": "game" in shared, "slots": saved_slots(save_dir)},
+            {
+                "playing": "game" in shared,
+                "slots": saved_slots(save_dir),
+                "notice": notice,
+            },
+            status_code=status,
         )
 
     def home_page(
@@ -782,6 +799,27 @@ def create_app(
             return apply_page(request, message=message, applied=labels)
         return apply_page(request, applied=labels)
 
+    def replace_game(game: Game) -> None:
+        """進行中のゲームを、自動枠から新しい定義で読み直す。
+
+        新しい定義と合わなければゲームを外し、タイトル画面で新規開始を促す。旧セーブとの
+        不整合を理由に反映は止めない。
+        """
+        try:
+            shared["game"] = load_game(
+                save_dir, definitions=definitions, choose_line=game.choose_line
+            )
+        except SaveIncompatible as error:
+            reason = error.reason
+        except ValueError as error:
+            reason = str(error)
+        else:
+            return
+        del shared["game"]
+        title_notice[:] = [
+            f"進行中のゲームを新しい定義で続けられません：{reason}。新規開始してください"
+        ]
+
     def apply_selected(
         selected: dict[TableKey, int], characters: dict[str, int]
     ) -> tuple[dict[TableKey, TableText | None], dict[str, CharacterText | None]]:
@@ -804,7 +842,7 @@ def create_app(
             before_characters = {c: current_character(c) for c in characters}
             definitions = new
             if game is not None:
-                game.definitions = definitions
+                replace_game(game)
             return before, before_characters
 
     @app.get("/title", response_class=HTMLResponse)
@@ -816,10 +854,11 @@ def create_app(
         game = new_game(definitions, save_dir, choose_line=choose_line)
         game.autosave()
         shared["game"] = game
+        title_notice.clear()
         return RedirectResponse(root_path + "/", status_code=303)
 
-    @app.post("/load/{slot}")
-    def load(slot: str) -> RedirectResponse:
+    @app.post("/load/{slot}", response_model=None)
+    def load(request: Request, slot: str) -> Response:
         try:
             game = load_game(
                 save_dir,
@@ -829,8 +868,17 @@ def create_app(
             )
         except ValueError as error:
             raise HTTPException(404, str(error)) from None
+        except SaveIncompatible as error:
+            # 読み込めない枠は移行しない。進行中のゲームはそのまま続けられる
+            label = "自動枠" if slot == "auto" else f"枠{slot}"
+            message = f"{label}をロードできません：{error.reason}"
+            current = shared.get("game")
+            if current is None:
+                return title_page(request, message, 409)
+            return home_page(request, current, message, 409)
         game.autosave()
         shared["game"] = game
+        title_notice.clear()
         return RedirectResponse(root_path + "/", status_code=303)
 
     @app.post("/accept/{request_id}", response_model=None)
