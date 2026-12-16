@@ -1,5 +1,7 @@
+import json
 import re
 import shutil
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,85 @@ from .content import SAMPLE
 
 AKARI_TALK = "/editor/dialogue/akari/talk/success/3/1"
 AKARI_TALK_LABEL = "アカリ・会話・成功・開始時の好感度50以上・候補1"
+AKARI_TABLE = "/editor/dialogue/akari/talk/success"
+
+
+class _FormReader(HTMLParser):
+    """台詞表の入力欄の値を集める。ボタンは含めない。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fields: dict[str, str] = {}
+        self._inside = False
+        self._textarea: str | None = None
+        self._select: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key: value or "" for key, value in attrs}
+        if tag == "form" and values.get("id") == "table-editor":
+            self._inside = True
+        if not self._inside:
+            return
+        name = values.get("name")
+        if tag == "input" and name:
+            self.fields[name] = values.get("value", "")
+        elif tag == "textarea" and name:
+            self._textarea = name
+            self.fields[name] = ""
+        elif tag == "select" and name:
+            self._select = name
+            self.fields[name] = ""
+        elif tag == "option" and self._select and "selected" in values:
+            self.fields[self._select] = values.get("value", "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self._inside = False
+        elif tag == "textarea":
+            self._textarea = None
+        elif tag == "select":
+            self._select = None
+
+    def handle_data(self, data: str) -> None:
+        if self._textarea:
+            self.fields[self._textarea] += data
+
+
+def _form(html: str) -> dict[str, str]:
+    """台詞表の編集画面の入力欄の値。"""
+    reader = _FormReader()
+    reader.feed(html)
+    reader.close()
+    assert reader.fields, "台詞表の入力欄がない"
+    return reader.fields
+
+
+def test_台詞表を開くと規則の条件と候補と通常の台詞を優先順に入力欄へ並べる(
+    tmp_path: Path,
+):
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+
+    page = client.get(AKARI_TABLE)
+
+    assert page.status_code == 200
+    assert "アカリ・会話・成功" in page.text
+    form = _form(page.text)
+    assert form["version"] == "0"
+    assert {key: form[key] for key in form if key.startswith("rule-1-")} == {
+        "rule-1-conds": "1",
+        "rule-1-cond-1-item": "affection",
+        "rule-1-cond-1-min": "80",
+        "rule-1-cond-1-max": "",
+        "rule-1-lines": "2",
+        "rule-1-line-1": "「あなたといると、時間が止まればいいのにって思う」",
+        "rule-1-line-2": "「ねえ、もっと近くにいてもいい？」",
+    }
+    assert form["rules"] == "4"
+    assert form["rule-2-cond-2-item"] == "ability.M"
+    assert form["rule-2-cond-2-min"] == "1"
+    assert form["rule-3-line-1"] == "「あなたと話すと、つい時間を忘れちゃうね」"
+    assert form["default-lines"] == "1"
+    assert form["default-line-1"] == "「ふふっ、そうなんだ」"
 
 
 def _items(html: str) -> list[str]:
@@ -27,20 +108,6 @@ def _chosen(html: str) -> list[str]:
         r'<span class="chosen-mark">この値で選ばれる</span>',
         html,
     )
-
-
-def _version(html: str) -> str:
-    match = re.search(r'<input type="hidden" name="version" value="(\d+)">', html)
-    assert match is not None, "版番号がない"
-    return match.group(1)
-
-
-def _text(html: str) -> str:
-    match = re.search(
-        r'<textarea [^>]*name="text"[^>]*>(.*?)</textarea>', html, re.DOTALL
-    )
-    assert match is not None, "本文の入力欄がない"
-    return match.group(1)
 
 
 def test_タイトルから台詞の一覧に入り規則の条件と候補を日本語で表示する(
@@ -142,33 +209,42 @@ def test_未入力の項目では絞り込まず選ばれる規則が決まら�
     assert _chosen(page) == []
 
 
-def test_台詞を開くと元の台詞を表示し下書き保存すると再起動後も続きを編集できる(
+def test_一覧の台詞から台詞表の該当する候補へ移り下書きのある表の候補すべてに印を付ける(
     tmp_path: Path,
 ):
     drafts = tmp_path / "drafts"
     client = TestClient(create_app(tmp_path / "saves", SAMPLE, draft_dir=drafts))
-    page = client.get(AKARI_TALK).text
-    assert AKARI_TALK_LABEL in page
-    assert _text(page) == "「あなたと話すと、つい時間を忘れちゃうね」"
-
-    response = client.post(
-        AKARI_TALK, data={"text": "「書きかけの台詞", "version": _version(page)}
-    )
-
-    assert response.status_code == 200
-    assert "下書きを保存しました" in response.text
-    restarted = TestClient(create_app(tmp_path / "saves", SAMPLE, draft_dir=drafts))
-    page = restarted.get(AKARI_TALK).text
-    assert _text(page) == "「書きかけの台詞"
-    assert "下書きを保存しました" not in page
-    listed = restarted.get("/editor/dialogue", params={"character": "akari"}).text
+    listed = client.get("/editor/dialogue", params={"character": "akari"}).text
     assert re.search(
-        r'<a class="dialogue-item"[^>]*>\s*<span>'
-        + AKARI_TALK_LABEL
-        + r'</span>\s*<span class="draft-mark">下書きあり</span>',
+        rf'<a class="dialogue-item" href="{AKARI_TABLE}#rule-3-line-1">\s*'
+        rf"<span>{AKARI_TALK_LABEL}</span>",
         listed,
     )
-    assert listed.count("下書きあり") == 1
+    assert f'href="{AKARI_TABLE}#default-line-1"' in listed
+    assert "下書きあり" not in listed
+
+    client.post(AKARI_TABLE, data=_form(client.get(AKARI_TABLE).text) | {"op": "save"})
+
+    listed = client.get("/editor/dialogue", params={"character": "akari"}).text
+    marked = re.findall(
+        r'<a class="dialogue-item"[^>]*>\s*<span>([^<]*)</span>'
+        r'(?:(?!</a>).)*<span class="draft-mark">下書きあり</span>',
+        listed,
+    )
+    assert len(marked) == 6
+    assert all(label.startswith("アカリ・会話・成功・") for label in marked)
+
+
+def test_旧URLの候補を開くと台詞表の該当する候補へ転送する(tmp_path: Path):
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+
+    for path, anchor in [
+        (AKARI_TALK, "rule-3-line-1"),
+        ("/editor/dialogue/akari/talk/success/default/1", "default-line-1"),
+    ]:
+        response = client.get(path, follow_redirects=False)
+        assert response.status_code == 303
+        assert response.headers["location"] == f"{AKARI_TABLE}#{anchor}"
 
 
 def _snapshot(directory: Path) -> dict[str, bytes]:
@@ -179,23 +255,16 @@ def _snapshot(directory: Path) -> dict[str, bytes]:
     }
 
 
-def test_空の台詞も下書き保存でき定義と進行と保存枠を変えない(tmp_path: Path):
-    content = tmp_path / "content"
-    shutil.copytree(SAMPLE, content)
+def test_空の台詞を下書き保存してもゲームは元の台詞を使う(tmp_path: Path):
     saves = tmp_path / "saves"
-    client = TestClient(create_app(saves, content, draft_dir=tmp_path / "drafts"))
+    client = TestClient(create_app(saves, SAMPLE, draft_dir=tmp_path / "drafts"))
     client.post("/new")
     client.post("/accept/akari1")
-    client.post("/save/1")
-    before = {"content": _snapshot(content), "saves": _snapshot(saves)}
-    home = client.get("/").text
+    form = _form(client.get(AKARI_TABLE).text)
+    form["default-line-1"] = ""
 
-    response = client.post(AKARI_TALK, data={"text": "", "version": "0"})
+    assert _form(_post(client, form, "save"))["default-line-1"] == ""
 
-    assert response.status_code == 200
-    assert _text(response.text) == ""
-    assert {"content": _snapshot(content), "saves": _snapshot(saves)} == before
-    assert client.get("/").text == home
     client.post("/session/start")
     page = client.post("/session/action/talk", headers={"HX-Request": "true"}).text
     assert "「ふふっ、そうなんだ」" in page
@@ -206,37 +275,53 @@ def test_下書きは選択中のコンテンツディレクトリごとに分�
     shutil.copytree(SAMPLE, other)
     drafts = tmp_path / "drafts"
     sample = TestClient(create_app(tmp_path / "saves", SAMPLE, draft_dir=drafts))
-    sample.post(AKARI_TALK, data={"text": "「サンプルの下書き」", "version": "0"})
+    form = _form(sample.get(AKARI_TABLE).text)
+    form["default-line-1"] = "「サンプルの下書き」"
+    _post(sample, form, "save")
 
     page = TestClient(create_app(tmp_path / "saves", other, draft_dir=drafts)).get(
-        AKARI_TALK
+        AKARI_TABLE
     )
 
-    assert _text(page.text) == "「あなたと話すと、つい時間を忘れちゃうね」"
-    assert _version(page.text) == "0"
+    form = _form(page.text)
+    assert form["default-line-1"] == "「ふふっ、そうなんだ」"
+    assert form["version"] == "0"
 
 
 def test_PCで保存した後にスマホから古い版で保存すると拒否し入力と最新版を表示する(
     tmp_path: Path,
 ):
     client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
-    opened = _version(client.get(AKARI_TALK).text)
-    client.post(AKARI_TALK, data={"text": "「PCで書いた台詞」", "version": opened})
+    opened = _form(client.get(AKARI_TABLE).text)
+    _post(client, opened | {"default-line-1": "「PCで書いた台詞」"}, "save")
+    phone = opened | {"default-line-1": "「スマホで書いた台詞」"}
 
     response = client.post(
-        AKARI_TALK,
-        data={"text": "「スマホで書いた台詞」", "version": opened},
-        headers={"HX-Request": "true"},
+        AKARI_TABLE, data=phone | {"op": "save"}, headers={"HX-Request": "true"}
     )
 
     assert response.status_code == 409
     assert "別の端末で先に保存されています" in response.text
-    assert _text(response.text) == "「スマホで書いた台詞」"
-    assert "「PCで書いた台詞」" in response.text
+    form = _form(response.text)
+    assert form["default-line-1"] == "「スマホで書いた台詞」"
+    assert form["version"] == "1"
+    latest = re.search(
+        r'<section class="latest".*?</section>', response.text, re.DOTALL
+    )
+    assert latest is not None
+    assert "「PCで書いた台詞」" in latest.group(0)
     assert "下書きを保存しました" not in response.text
-    assert _text(client.get(AKARI_TALK).text) == "「PCで書いた台詞」"
+    assert _form(client.get(AKARI_TABLE).text)["default-line-1"] == "「PCで書いた台詞」"
+
+    # 最新版を確認した上で保存し直すと、スマホの入力で上書きできる
+    _post(client, form, "save")
+    assert (
+        _form(client.get(AKARI_TABLE).text)["default-line-1"]
+        == "「スマホで書いた台詞」"
+    )
 
 
+@pytest.mark.parametrize("op", ["save", "add-line:1", "preview:1:1"])
 @pytest.mark.parametrize(
     "headers",
     [
@@ -245,18 +330,18 @@ def test_PCで保存した後にスマホから古い版で保存すると拒否
         {"Origin": "null"},
     ],
 )
-def test_外部サイトからの下書き保存は拒否する(tmp_path: Path, headers):
+def test_外部サイトからの送信は拒否する(tmp_path: Path, headers, op):
     client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+    form = _form(client.get(AKARI_TABLE).text)
 
     response = client.post(
-        AKARI_TALK, data={"text": "「外部から」", "version": "0"}, headers=headers
+        AKARI_TABLE,
+        data=form | {"default-line-1": "「外部から」", "op": op},
+        headers=headers,
     )
 
     assert response.status_code == 403
-    assert (
-        _text(client.get(AKARI_TALK).text)
-        == "「あなたと話すと、つい時間を忘れちゃうね」"
-    )
+    assert "「外部から」" not in response.text
     assert not (tmp_path / "drafts").exists()
 
 
@@ -269,32 +354,59 @@ def test_外部サイトからの下書き保存は拒否する(tmp_path: Path, 
 )
 def test_同じサイトからの下書き保存は受け付ける(tmp_path: Path, headers):
     client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+    form = _form(client.get(AKARI_TABLE).text) | {"default-line-1": "「同じ画面から」"}
 
-    response = client.post(
-        AKARI_TALK, data={"text": "「同じ画面から」", "version": "0"}, headers=headers
-    )
+    _post(client, form, "save", **headers)
 
-    assert response.status_code == 200
-    assert _text(client.get(AKARI_TALK).text) == "「同じ画面から」"
+    assert _form(client.get(AKARI_TABLE).text)["default-line-1"] == "「同じ画面から」"
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "/editor/dialogue/nobody/talk/success/1/1",
+        "/editor/dialogue/nobody/talk/success",
+        "/editor/dialogue/akari/talk/failure",
+        "/editor/dialogue/akari/dance/success",
+        "/editor/dialogue/..%2F..%2Fsaves%2Fauto/talk/success",
+        "/editor/dialogue/akari/talk/..%2F..%2Fx",
+    ],
+)
+def test_台詞ファイルにない台詞表は開けず保存もしない(tmp_path: Path, path):
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+    form = _form(client.get(AKARI_TABLE).text)
+
+    assert client.get(path).status_code == 404
+    # %2F を含むパスは旧URL（GETだけ受け付ける）の形になり、405で拒否されることもある
+    assert client.post(path, data=form | {"op": "save"}).status_code in (404, 405)
+    assert not (tmp_path / "drafts").exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
         "/editor/dialogue/akari/talk/success/9/1",
         "/editor/dialogue/akari/talk/success/default/2",
         "/editor/dialogue/akari/talk/success/0/1",
         "/editor/dialogue/akari/talk/failure/1/1",
-        "/editor/dialogue/..%2F..%2Fsaves%2Fauto/talk/success/1/1",
-        "/editor/dialogue/akari/talk/success/1/..%2F..%2Fx",
     ],
 )
-def test_台詞ファイルにない位置は開けず保存もしない(tmp_path: Path, path):
+def test_旧URLで台詞ファイルにない位置は転送しない(tmp_path: Path, path):
     client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
 
-    assert client.get(path).status_code == 404
-    assert client.post(path, data={"text": "「x」", "version": "0"}).status_code == 404
+    assert client.get(path, follow_redirects=False).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"rules": "1000"}, {"rules": "x"}, {"rule-1-lines": "-1"}, {"version": ""}],
+)
+def test_入力欄の数や版番号が読めない送信は拒否する(tmp_path: Path, change):
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+    form = _form(client.get(AKARI_TABLE).text) | change
+
+    response = client.post(AKARI_TABLE, data=form | {"op": "save"})
+
+    assert response.status_code == 400
     assert not (tmp_path / "drafts").exists()
 
 
@@ -302,18 +414,18 @@ def test_下書きを書き込めないと保存成功と表示せず入力を�
     blocked = tmp_path / "drafts"
     blocked.write_text("ディレクトリを作れないようにする", encoding="utf-8")
     client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=blocked))
+    form = _form(client.get(AKARI_TABLE).text)
+    form = _form(_post(client, form, "add-line:1"))
+    form["rule-1-line-3"] = "「保存したい台詞」"
 
     response = client.post(
-        AKARI_TALK,
-        data={"text": "「保存したい台詞」", "version": "0"},
-        headers={"HX-Request": "true"},
+        AKARI_TABLE, data=form | {"op": "save"}, headers={"HX-Request": "true"}
     )
 
     assert response.status_code == 503
     assert "保存できません" in response.text
     assert "下書きを保存しました" not in response.text
-    assert _text(response.text) == "「保存したい台詞」"
-    assert _version(response.text) == "0"
+    assert _form(response.text) == form
 
 
 ROOT = "/city-of-night"
@@ -326,16 +438,20 @@ def test_公開パスを指定すると編集画面のURLがすべて接頭辞�
         create_app(tmp_path, SAMPLE, root_path=ROOT, draft_dir=tmp_path / "drafts")
     )
     client.post("/new")
+    form = _form(client.get(ROOT + AKARI_TABLE).text)
+
+    def post(op: str) -> str:
+        return client.post(
+            ROOT + AKARI_TABLE, data=form | {"op": op}, headers={"HX-Request": "true"}
+        ).text
+
     pages = {
         "タイトル": client.get("/title").text,
         "拠点": client.get("/").text,
         "一覧": client.get(ROOT + "/editor/dialogue").text,
-        "編集": client.get(ROOT + AKARI_TALK).text,
-        "保存結果": client.post(
-            ROOT + AKARI_TALK,
-            data={"text": "「x」", "version": "0"},
-            headers={"HX-Request": "true"},
-        ).text,
+        "編集": client.get(ROOT + AKARI_TABLE).text,
+        "プレビュー": post("preview:1:1"),
+        "保存結果": post("save"),
     }
     assert f'href="{ROOT}/editor/dialogue"' in pages["タイトル"]
     assert f'href="{ROOT}/editor/dialogue"' in pages["拠点"]
@@ -345,12 +461,19 @@ def test_公開パスを指定すると編集画面のURLがすべて接頭辞�
         assert [url for url in urls if not url.startswith(ROOT + "/")] == [], name
 
     response = client.post(
-        ROOT + AKARI_TALK,
-        data={"text": "「y」", "version": "1"},
+        ROOT + AKARI_TABLE,
+        data=form | {"version": "1", "op": "save"},
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert response.headers["location"] == f"{ROOT}{AKARI_TALK}?saved=1"
+    assert response.headers["location"] == f"{ROOT}{AKARI_TABLE}?saved=1"
+    response = client.get(ROOT + AKARI_TALK, follow_redirects=False)
+    assert response.headers["location"] == f"{ROOT}{AKARI_TABLE}#rule-3-line-1"
+
+
+def _save_akari(app) -> None:
+    client = TestClient(app)
+    client.post(AKARI_TABLE, data=_form(client.get(AKARI_TABLE).text) | {"op": "save"})
 
 
 def test_webオプションでdraft_dirを指定するとその場所に下書きを保存する(
@@ -365,7 +488,7 @@ def test_webオプションでdraft_dirを指定するとその場所に下書�
     )
     [app] = calls
 
-    TestClient(app).post(AKARI_TALK, data={"text": "「x」", "version": "0"})
+    _save_akari(app)
 
     assert [path.parent.name for path in drafts.glob("*/dialogue/akari.json")] == [
         "dialogue"
@@ -382,18 +505,19 @@ def test_webオプションのdraft_dirは既定で作業ディレクトリのdr
     main(["--web", "--content-dir", str(SAMPLE)])
     [app] = calls
 
-    TestClient(app).post(AKARI_TALK, data={"text": "「x」", "version": "0"})
+    _save_akari(app)
 
     assert list((tmp_path / "drafts").glob("sample_content-*/dialogue/akari.json"))
 
 
-def test_下書きを書いた後に元の台詞が変わると編集画面で知らせる(tmp_path: Path):
+def test_下書きを書いた後に元の台詞表が変わると編集画面で知らせる(tmp_path: Path):
     content = tmp_path / "content"
     shutil.copytree(SAMPLE, content)
     drafts = tmp_path / "drafts"
     client = TestClient(create_app(tmp_path / "saves", content, draft_dir=drafts))
-    client.post(AKARI_TALK, data={"text": "「書きかけ」", "version": "0"})
-    assert "元の台詞が変わっています" not in client.get(AKARI_TALK).text
+    form = _form(client.get(AKARI_TABLE).text) | {"default-line-1": "「書きかけ」"}
+    _post(client, form, "save")
+    assert "元の台詞が変わっています" not in client.get(AKARI_TABLE).text
     path = content / "dialogue" / "akari.json"
     path.write_text(
         path.read_text(encoding="utf-8").replace(
@@ -403,9 +527,298 @@ def test_下書きを書いた後に元の台詞が変わると編集画面で�
     )
 
     page = TestClient(create_app(tmp_path / "saves", content, draft_dir=drafts)).get(
-        AKARI_TALK
+        AKARI_TABLE
     )
 
     assert "元の台詞が変わっています" in page.text
-    assert "「あなたと話すと、つい時間を忘れちゃうね」" in page.text
-    assert _text(page.text) == "「書きかけ」"
+    changed = re.search(
+        r'<section class="latest" role="note">.*?</section>', page.text, re.DOTALL
+    )
+    assert changed is not None
+    assert "「あなたと話すと、つい時間を忘れちゃうね」" in changed.group(0)
+    assert _form(page.text)["default-line-1"] == "「書きかけ」"
+
+
+def test_候補ごとに保存した旧形式の下書きを台詞表を開いたときに取り込む(
+    tmp_path: Path,
+):
+    drafts = tmp_path / "drafts"
+    client = TestClient(create_app(tmp_path / "saves", SAMPLE, draft_dir=drafts))
+    _post(client, _form(client.get("/editor/dialogue/mio/talk/success").text), "save")
+    [directory] = drafts.glob("sample_content-*/dialogue")
+    old = "「あなたと話すと、つい時間を忘れちゃうね」"
+    legacy = {
+        "akari/talk/success/3/1": {
+            "text": "「旧下書き」",
+            "version": 2,
+            "original": old,
+        },
+        "akari/talk/success/default/1": {
+            "text": "「旧通常」",
+            "version": 1,
+            "original": "「ふふっ、そうなんだ」",
+        },
+        "akari/talk/success/9/1": {"text": "「範囲外」", "version": 1, "original": ""},
+        "akari/kiss/success/default/1": {
+            "text": "「キスの旧下書き」",
+            "version": 1,
+            "original": "「……ちょっと照れるね」",
+        },
+    }
+    (directory / "akari.json").write_text(
+        json.dumps(legacy, ensure_ascii=False), encoding="utf-8"
+    )
+    listed = client.get("/editor/dialogue", params={"character": "akari"}).text
+    assert listed.count("下書きあり") == 6 + 4
+
+    form = _form(client.get(AKARI_TABLE).text)
+
+    assert form["version"] == "0"
+    assert form["rule-3-line-1"] == "「旧下書き」"
+    assert form["default-line-1"] == "「旧通常」"
+    assert form["rule-1-line-1"] == "「あなたといると、時間が止まればいいのにって思う」"
+    assert "「範囲外」" not in client.get(AKARI_TABLE).text
+    _post(client, form, "save")
+    saved = json.loads((directory / "akari.json").read_text(encoding="utf-8"))
+    assert sorted(saved) == ["akari/kiss/success/default/1", "akari/talk/success"]
+    assert _form(client.get(AKARI_TABLE).text)["rule-3-line-1"] == "「旧下書き」"
+    kiss = _form(client.get("/editor/dialogue/akari/kiss/success").text)
+    assert kiss["default-line-1"] == "「キスの旧下書き」"
+
+
+def _post(client: TestClient, form: dict[str, str], op: str, **headers: str) -> str:
+    """入力欄の値とボタンの操作を送り、HTMXと同じく入力欄の部分を受け取る。"""
+    response = client.post(
+        AKARI_TABLE,
+        data=form | {"op": op},
+        headers={"HX-Request": "true", **headers},
+    )
+    assert response.status_code == 200, response.text
+    return response.text
+
+
+def test_既存の規則に候補を追加して保存すると再起動後も元の候補と並んで残る(
+    tmp_path: Path,
+):
+    drafts = tmp_path / "drafts"
+    client = TestClient(create_app(tmp_path / "saves", SAMPLE, draft_dir=drafts))
+    form = _form(client.get(AKARI_TABLE).text)
+
+    form = _form(_post(client, form, "add-line:1"))
+    assert form["rule-1-lines"] == "3"
+    assert form["rule-1-line-3"] == ""
+    form["rule-1-line-3"] = "「今夜はずっと一緒にいたいな」"
+    saved = _post(client, form, "save")
+
+    assert "下書きを保存しました" in saved
+    restarted = TestClient(create_app(tmp_path / "saves", SAMPLE, draft_dir=drafts))
+    form = _form(restarted.get(AKARI_TABLE).text)
+    assert form["version"] == "1"
+    assert [form[f"rule-1-line-{k}"] for k in (1, 2, 3)] == [
+        "「あなたといると、時間が止まればいいのにって思う」",
+        "「ねえ、もっと近くにいてもいい？」",
+        "「今夜はずっと一緒にいたいな」",
+    ]
+    assert form["rule-1-cond-1-min"] == "80"
+    assert form["rule-3-line-1"] == "「あなたと話すと、つい時間を忘れちゃうね」"
+    assert form["default-line-1"] == "「ふふっ、そうなんだ」"
+
+
+def test_ボタンの操作では保存せず通常の台詞の編集を保存しても他の人物の下書きや定義と保存枠を変えない(
+    tmp_path: Path,
+):
+    content = tmp_path / "content"
+    shutil.copytree(SAMPLE, content)
+    saves, drafts = tmp_path / "saves", tmp_path / "drafts"
+    client = TestClient(create_app(saves, content, draft_dir=drafts))
+    client.post("/new")
+    client.post("/accept/akari1")
+    client.post("/save/1")
+    mio = "/editor/dialogue/mio/talk/success"
+    mio_form = _form(client.get(mio).text)
+    mio_form["default-line-1"] = "「ミオの下書き」"
+    client.post(mio, data=mio_form | {"op": "save"})
+    before = {
+        "content": _snapshot(content),
+        "saves": _snapshot(saves),
+        "drafts": _snapshot(drafts),
+    }
+
+    form = _form(client.get(AKARI_TABLE).text)
+    form = _form(_post(client, form, "add-line:default"))
+    form["default-line-1"] = "「書き直した通常の台詞」"
+    form["default-line-2"] = "「通常の台詞の候補2」"
+    form = _form(_post(client, form, "add-line:2"))
+
+    assert _snapshot(drafts) == before["drafts"]
+    assert _form(client.get(AKARI_TABLE).text)["default-lines"] == "1"
+    _post(client, form, "save")
+    form = _form(client.get(AKARI_TABLE).text)
+    assert [form["default-line-1"], form["default-line-2"]] == [
+        "「書き直した通常の台詞」",
+        "「通常の台詞の候補2」",
+    ]
+    assert form["rule-2-lines"] == "2"
+    assert _form(client.get(mio).text)["default-line-1"] == "「ミオの下書き」"
+    assert _snapshot(content) == before["content"]
+    assert _snapshot(saves) == before["saves"]
+
+
+def _rules(form: dict[str, str]) -> list[str]:
+    """規則ごとの最初の候補を優先順に並べる。"""
+    return [form[f"rule-{r}-line-1"] for r in range(1, int(form["rules"]) + 1)]
+
+
+def test_規則と条件を追加し上へ下へで優先順を変えて保存すると開き直しても順序と候補が残る(
+    tmp_path: Path,
+):
+    drafts = tmp_path / "drafts"
+    client = TestClient(create_app(tmp_path / "saves", SAMPLE, draft_dir=drafts))
+    form = _form(client.get(AKARI_TABLE).text)
+
+    form = _form(_post(client, form, "add-rule"))
+    assert form["rules"] == "5"
+    assert (form["rule-5-conds"], form["rule-5-lines"]) == ("1", "1")
+    form |= {
+        "rule-5-cond-1-item": "affection",
+        "rule-5-cond-1-min": "90",
+        "rule-5-line-1": "「新しい規則の台詞」",
+    }
+    form = _form(_post(client, form, "add-condition:5"))
+    form |= {"rule-5-cond-2-item": "ability.M", "rule-5-cond-2-min": "2"}
+    new = "「新しい規則の台詞」"
+    form = _form(_post(client, form, "down:5"))  # 最後の規則は下へ動かない
+    assert _rules(form).index(new) == 4
+    for r in (5, 4, 3, 2):
+        form = _form(_post(client, form, f"up:{r}"))
+    assert _rules(form).index(new) == 0
+    form = _form(_post(client, form, "up:1"))  # 先頭の規則は上へ動かない
+    form = _form(_post(client, form, "down:1"))
+    assert _rules(form).index(new) == 1
+    form = _form(_post(client, form, "up:2"))
+    _post(client, form, "save")
+
+    form = _form(
+        TestClient(create_app(tmp_path / "saves", SAMPLE, draft_dir=drafts))
+        .get(AKARI_TABLE)
+        .text
+    )
+    assert _rules(form)[0] == "「新しい規則の台詞」"
+    assert [
+        (form[f"rule-1-cond-{c}-item"], form[f"rule-1-cond-{c}-min"]) for c in (1, 2)
+    ] == [("affection", "90"), ("ability.M", "2")]
+    assert _rules(form)[1:] == [
+        "「あなたといると、時間が止まればいいのにって思う」",
+        "「気づいたら、あなたに何でも話してるね」",
+        "「あなたと話すと、つい時間を忘れちゃうね」",
+        "「ふふっ、もう少し話していたいな」",
+    ]
+
+
+def test_候補と条件と規則を削除できる(tmp_path: Path):
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+    form = _form(client.get(AKARI_TABLE).text)
+
+    form = _form(_post(client, form, "remove-line:1:1"))
+    assert (form["rule-1-lines"], form["rule-1-line-1"]) == (
+        "1",
+        "「ねえ、もっと近くにいてもいい？」",
+    )
+    form = _form(_post(client, form, "remove-condition:2:1"))
+    assert (form["rule-2-conds"], form["rule-2-cond-1-item"]) == ("1", "ability.M")
+    form = _form(_post(client, form, "remove-rule:3"))
+    assert _rules(form) == [
+        "「ねえ、もっと近くにいてもいい？」",
+        "「気づいたら、あなたに何でも話してるね」",
+        "「ふふっ、もう少し話していたいな」",
+    ]
+    form = _form(_post(client, form, "remove-line:default:1"))
+    assert form["default-lines"] == "0"
+    # 範囲外の位置は何も変えない
+    assert _form(_post(client, form, "remove-line:9:1")) == form
+    assert _form(_post(client, form, "remove-condition:1:5")) == form
+
+
+def _problems(html: str) -> list[str]:
+    match = re.search(r'<ul class="problems"[^>]*>(.*?)</ul>', html, re.DOTALL)
+    return re.findall(r"<li>([^<]*)</li>", match.group(1)) if match else []
+
+
+def test_未完成の入力は理由を表示し未完成のまま保存できる(tmp_path: Path):
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+    form = _form(client.get(AKARI_TABLE).text)
+    assert _problems(client.get(AKARI_TABLE).text) == []
+
+    form = _form(_post(client, form, "add-rule"))
+    form |= {"rule-1-cond-1-min": "八十", "rule-2-cond-1-max": "3"}
+    form = _form(_post(client, form, "add-condition:3"))
+    form |= {"rule-3-cond-2-item": "ability.B"}
+    form = _form(_post(client, form, "add-line:2"))
+    form = _form(_post(client, form, "remove-line:4:1"))
+    form = _form(_post(client, form, "remove-line:default:1"))
+    form |= {"rule-5-line-1": "「新しい規則」"}
+    page = _post(client, form, "save")
+
+    assert "下書きを保存しました" in page
+    assert _problems(page) == [
+        "規則1：条件1の以上が数値ではありません",
+        "規則2：条件1の以上が以下より大きくなっています",
+        "規則2：候補2が空です",
+        "規則3：条件2に以上か以下の数値がありません",
+        "規則4：候補がありません",
+        "規則5：条件1の判定項目を選んでください",
+        "規則5：条件1に以上か以下の数値がありません",
+        "通常の台詞：候補がありません",
+    ]
+    assert _problems(client.get(AKARI_TABLE).text) == _problems(page)
+
+
+def _preview(html: str) -> dict[str, str]:
+    """プレビュー欄の人物名・口上・ログの行。"""
+    match = re.search(r'<section class="preview".*?name="version"', html, re.DOTALL)
+    assert match is not None, "プレビューがない"
+    body = match.group(0)
+
+    def text(css: str) -> str:
+        found = re.search(rf'class="{css}"[^>]*>([^<]*)<', body)
+        assert found is not None, css
+        return found.group(1)
+
+    return {
+        "人物": text("preview-name"),
+        "条件": text("preview-rule"),
+        "口上": text("line"),
+        "コマンド": text("command"),
+        "ログ": text("said"),
+    }
+
+
+def test_候補を指定すると未保存の入力をゲーム画面に近い表示で確認でき進行と保存枠を変えない(
+    tmp_path: Path,
+):
+    saves, drafts = tmp_path / "saves", tmp_path / "drafts"
+    client = TestClient(create_app(saves, SAMPLE, draft_dir=drafts))
+    client.post("/new")
+    client.post("/accept/akari1")
+    client.post("/save/1")
+    client.post("/session/start")
+    client.post("/session/action/talk")
+    before = {"saves": _snapshot(saves), "screen": client.get("/").text}
+    form = _form(client.get(AKARI_TABLE).text)
+    form["rule-1-line-2"] = "「プレビューしたい台詞」"
+
+    page = _post(client, form, "preview:1:2")
+
+    assert _preview(page) == {
+        "人物": "アカリ",
+        "条件": "規則1・候補2（開始時の好感度80以上）",
+        "口上": "「プレビューしたい台詞」",
+        "コマンド": "会話 成功",
+        "ログ": "「プレビューしたい台詞」",
+    }
+    assert _form(page)["rule-1-line-2"] == "「プレビューしたい台詞」"
+    assert _preview(_post(client, form, "preview:default:1"))["条件"] == (
+        "通常の台詞・候補1（どの規則にも一致しないとき）"
+    )
+    assert {"saves": _snapshot(saves), "screen": client.get("/").text} == before
+    assert not drafts.exists()

@@ -289,33 +289,51 @@ document.addEventListener("htmx:afterSwap", applySettings);
 
 applySettings();
 
-// 台詞の下書き保存。通信できない場合や予期しない応答では、入力を残したまま
-// 保存できなかったことを示す。成功の表示はサーバーの応答で差し替えたときだけ出る。
-function showSaveError(form, text) {
+// 台詞表の編集。通信できない場合や予期しない応答では、入力を残したまま
+// 送れなかったことを示す。成功の表示はサーバーの応答で差し替えたときだけ出る。
+function isTableEditor(target) {
+  return target instanceof HTMLFormElement && target.id === "table-editor";
+}
+
+function showSendError(form, reason) {
   const box = form.querySelector(".client-error");
   if (!box) return;
   for (const message of form.querySelectorAll(".message:not(.client-error)")) message.remove();
-  box.textContent = text;
+  const saving = (form.dataset.op ?? "save") === "save";
+  box.textContent = saving
+    ? `保存できません：${reason}。入力は残っています。もう一度保存してください`
+    : `操作できません：${reason}。入力は残っています。もう一度押してください`;
   box.hidden = false;
 }
 
+// どのボタンで送ったかを覚え、失敗の表示を保存とそれ以外の操作で分ける
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.("#table-editor button[name=op]");
+  if (button) button.form.dataset.op = button.value;
+});
+
 document.addEventListener("htmx:beforeRequest", (event) => {
-  const form = event.target;
-  if (!(form instanceof HTMLFormElement) || form.id !== "line-editor") return;
-  const box = form.querySelector(".client-error");
+  if (!isTableEditor(event.target)) return;
+  const box = event.target.querySelector(".client-error");
   if (box) box.hidden = true;
 });
 
 document.addEventListener("htmx:sendError", (event) => {
-  const form = event.target;
-  if (!(form instanceof HTMLFormElement) || form.id !== "line-editor") return;
-  showSaveError(form, "保存できません：通信できませんでした。入力は残っています。接続を確かめてもう一度保存してください");
+  if (!isTableEditor(event.target)) return;
+  showSendError(event.target, "通信できませんでした。接続を確かめてください");
 });
 
 document.addEventListener("htmx:responseError", (event) => {
-  const form = event.target;
-  if (!(form instanceof HTMLFormElement) || form.id !== "line-editor") return;
+  if (!isTableEditor(event.target)) return;
   const status = event.detail.xhr.status;
-  const reason = status === 403 ? "この画面以外からは保存できません" : `サーバーが応答できませんでした（${status}）`;
-  showSaveError(form, `保存できません：${reason}。入力は残っています。もう一度保存してください`);
+  const reason = status === 403 ? "この画面以外からは送れません" : `サーバーが応答できませんでした（${status}）`;
+  showSendError(event.target, reason);
+});
+
+// プレビューは入力欄の上に出るため、押した位置から見える所へ移して読み上げる
+document.addEventListener("htmx:afterSwap", () => {
+  const preview = document.querySelector("#table-editor .preview");
+  if (!preview) return;
+  preview.scrollIntoView({ block: "start" });
+  preview.focus({ preventScroll: true });
 });
