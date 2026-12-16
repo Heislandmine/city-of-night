@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from city_of_night.web import create_app
 
 from .content import SAMPLE
-from .test_editor import _form
+from .test_editor import _form, _items
 
 AKARI_TABLE = "/editor/dialogue/akari/talk/success"
 
@@ -363,3 +363,58 @@ def test_反映した候補から抽選した口上は再表示とログで選�
 
     assert draws == ["「候補A」"]
     assert all("「候補A」" in page and "「候補B」" not in page for page in pages)
+
+
+AKARI_PERFUME = "/editor/dialogue/akari/equip_perfume/success"
+
+
+def test_登録済みの人物のまだない台詞表を単独で反映すると台詞ファイルに加わり進行中のゲームの口上が変わる(
+    tmp_path: Path,
+):
+    content = _copy(tmp_path)
+    before = _dialogue(content)
+    client = _client(tmp_path, content)
+    client.post("/new")
+    client.post("/accept/akari1")
+    _save_draft(client, AKARI_PERFUME, **{"default-line-1": "「似合う？」"})
+
+    response = _apply(client, AKARI_PERFUME)
+
+    assert response.status_code == 200, response.text
+    added = {"equip_perfume": {"success": {"rules": [], "default": ["「似合う？」"]}}}
+    assert _dialogue(content) == before | added
+    client.post("/session/start")
+    assert "「似合う？」" in client.post("/session/action/equip_perfume").text
+    assert "「香水を外したよ」" in client.post("/session/action/remove_perfume").text
+
+
+def test_まだない台詞表を書き始めた後に台詞ファイルにその台詞表ができると拒否し上書きしない(
+    tmp_path: Path,
+):
+    content = _copy(tmp_path)
+    client = _client(tmp_path, content)
+    _save_draft(client, AKARI_PERFUME, **{"default-line-1": "「下書きの台詞」"})
+    path = content / "dialogue" / "akari.json"
+    data = _dialogue(content)
+    data["equip_perfume"] = {"success": {"default": ["「別の経路で書いた台詞」"]}}
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    before = _snapshot(content)
+
+    response = _apply(client, AKARI_PERFUME)
+
+    assert response.status_code == 409
+    assert "アカリ・香水装着・成功：元の台詞が変わっています" in response.text
+    assert _snapshot(content) == before
+
+
+def test_反映した装着の台詞表は台詞一覧に並び新しいコマンドで絞り込める(tmp_path: Path):
+    content = _copy(tmp_path)
+    client = _client(tmp_path, content)
+    _save_draft(client, AKARI_PERFUME, **{"default-line-1": "「似合う？」"})
+    assert _apply(client, AKARI_PERFUME).status_code == 200
+
+    page = client.get("/editor/dialogue", params={"command": "equip_perfume"}).text
+
+    assert _items(page) == ["アカリ・香水装着・成功・通常の台詞・候補1"]
+    assert '<option value="equip_perfume" selected>香水装着</option>' in page
+    assert '<option value="bgm">BGM</option>' in page

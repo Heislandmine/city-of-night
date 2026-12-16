@@ -137,6 +137,23 @@ _ENVIRONMENT = (
 )
 
 
+def voiced_commands() -> dict[str, str]:
+    """装着・環境の口上の台詞表に使うコマンドIDと、セッションのボタンと同じ表示名。
+
+    切り替え（装着・解除、オン・オフ）と自動実行の口上で、成否は常に成功。
+    """
+    names: dict[str, str] = {}
+    for item in _ITEMS.values():
+        names["equip_" + item.command_id] = item.name + "装着"
+        names["remove_" + item.command_id] = item.name + "解除"
+    for source in _ENVIRONMENT:
+        names["enable_" + source.command_id] = source.name + "オン"
+        names["disable_" + source.command_id] = source.name + "オフ"
+    for automatic in (*_ITEMS.values(), *_ENVIRONMENT):
+        names[automatic.command_id] = automatic.name
+    return names
+
+
 @dataclass(frozen=True)
 class Response:
     action: ActionRecord
@@ -317,8 +334,9 @@ class Session:
     def _execute_auto(self, item: _AutomaticCommand) -> AutomaticResponse:
         self.mood = min(100, self.mood + item.mood)
         self._change_stamina(item.command_id)
+        line = self._choose(item.command_id, "success", item.line)
         return AutomaticResponse(
-            item.name, item.command_id, item.line, self.mood, self.stamina
+            item.name, item.command_id, line, self.mood, self.stamina
         )
 
     def _switch(self, action: ActionRecord, switch: _AutomaticCommand) -> Response:
@@ -331,7 +349,17 @@ class Session:
         else:
             self.equipped += (switch.name,)
             line = f"「{switch.name}をつけたよ」"
+        line = self._choose(action.command_id, "success", line)
         return Response(action, line, TurnDetails(None, None, 0, 1, 1, 0, 0, 0))
+
+    def _choose(self, command_id: str, outcome: str, fixed: str) -> str:
+        """人物の台詞表から口上を選ぶ。台詞表がなければ fixed を使う。"""
+        table = self.dialogue.get(command_id, {}).get(outcome)
+        if table is None:
+            return fixed
+        return self.choose_line(
+            table.candidates(self.character.affection, self.character.ability_levels)
+        )
 
     def _respond(
         self, action: ActionRecord, power: float | None, condition: KissCondition | None

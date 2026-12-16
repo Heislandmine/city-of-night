@@ -370,11 +370,16 @@ def test_同じサイトからの下書き保存は受け付ける(tmp_path: Pat
         "/editor/dialogue/nobody/talk/success",
         "/editor/dialogue/akari/talk/failure",
         "/editor/dialogue/akari/dance/success",
+        "/editor/dialogue/akari/equip_perfume/failure",
+        "/editor/dialogue/akari/perfume/failure",
+        "/editor/dialogue/nobody/equip_perfume/success",
         "/editor/dialogue/..%2F..%2Fsaves%2Fauto/talk/success",
         "/editor/dialogue/akari/talk/..%2F..%2Fx",
     ],
 )
-def test_台詞ファイルにない台詞表は開けず保存もしない(tmp_path: Path, path):
+def test_台詞ファイルになくゲームも使わない台詞表は開けず保存もしない(
+    tmp_path: Path, path
+):
     client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
     form = _form(client.get(AKARI_TABLE).text)
 
@@ -825,3 +830,28 @@ def test_候補を指定すると未保存の入力をゲーム画面に近い�
     )
     assert {"saves": _snapshot(saves), "screen": client.get("/").text} == before
     assert not drafts.exists()
+
+
+def test_登録済みの人物のまだない装着の台詞表を空のひな形から書き下書き保存とプレビューができる(
+    tmp_path: Path,
+):
+    drafts = tmp_path / "drafts"
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=drafts))
+    path = "/editor/dialogue/akari/equip_perfume/success"
+
+    page = client.get(path)
+
+    assert page.status_code == 200
+    assert "アカリ・香水装着・成功" in page.text
+    form = _form(page.text)
+    assert (form["version"], form["rules"], form["default-lines"]) == ("0", "0", "1")
+    assert form["default-line-1"] == ""
+    form["default-line-1"] = "「似合うかな」"
+    preview = client.post(
+        path, data=form | {"op": "preview:default:1"}, headers={"HX-Request": "true"}
+    )
+    assert _preview(preview.text)["コマンド"] == "香水装着 成功"
+    saved = client.post(path, data=form | {"op": "save"}, follow_redirects=False)
+    assert saved.status_code == 303
+    reopened = _form(client.get(path).text)
+    assert (reopened["version"], reopened["default-line-1"]) == ("1", "「似合うかな」")
