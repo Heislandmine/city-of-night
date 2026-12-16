@@ -1,0 +1,27 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>公開前の確認</h1>
+<p class="editor-hint">ゲームに反映した内容のうち、まだ公開していない差分をまとめて表示します。この画面を開いてもコミットや送信は行いません。</p>
+{% if changes.problems %}<section class="message problems-box" role="alert">
+<p>公開できません</p>
+<ul class="problems">{% for problem in changes.problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+</section>{% endif %}
+{% if changes.files %}
+<form id="publish-form">
+<p class="publish-digest">確認した差分：<code>{{ changes.digest[:12] }}</code></p>
+<input type="hidden" name="digest" value="{{ changes.digest }}">
+</form>
+{% for file in changes.files %}<section class="publish-file" aria-label="{{ file.path }}">
+<h2><span class="publish-status">{{ file.status }}</span> {{ file.path }}</h2>
+<pre class="diff">{% for line in file.lines %}<span class="{% if line.startswith('@@') %}diff-hunk{% elif line.startswith('+') %}diff-add{% elif line.startswith('-') %}diff-remove{% else %}diff-context{% endif %}">{{ line }}</span>
+{% endfor %}</pre>
+</section>
+{% endfor %}
+{% elif changes.digest %}<p class="empty">未公開の差分はありません</p>{% endif %}
+<nav class="editor-nav">
+<a href="{{ root }}/editor/apply">ゲームに反映へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

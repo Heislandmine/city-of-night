@@ -41,6 +41,7 @@
 <h2>反映済み（未公開）</h2>
 {% if published %}<ul class="apply-list">{% for label, at in published %}<li><span>{{ label }}</span> <span class="applied-at">{{ at | replace("T", " ") }}</span></li>{% endfor %}</ul>
 {% else %}<p class="empty">まだありません</p>{% endif %}
+<p><a href="{{ root }}/editor/publish">公開前に差分を確認する</a></p>
 </section>
 <nav class="editor-nav">
 <a href="{{ root }}/editor/dialogue">台詞の一覧へ</a>

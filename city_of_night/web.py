@@ -66,6 +66,7 @@ from .game import (
     new_game,
     saved_slots,
 )
+from .publish import unpublished_changes
 from .request_editor import (
     STATS,
     RequestText,
@@ -1041,9 +1042,12 @@ def create_app(
         labels += [label(key) for key in selected]
         labels += [request_label(r) for r in requests]
         try:
-            before, before_characters, before_requests = await run_in_threadpool(
-                apply_selected, selected, characters, requests
-            )
+            (
+                before,
+                before_characters,
+                before_requests,
+                written,
+            ) = await run_in_threadpool(apply_selected, selected, characters, requests)
         except ApplyRefused as error:
             return apply_page(
                 request, message=str(error), reasons=error.reasons, status=409
@@ -1065,10 +1069,19 @@ def create_app(
                 requests,
                 before_requests,
             )
+            await run_in_threadpool(drafts.record_files, content_dir, written)
         except OSError:
             message = "反映済みの記録と下書きの整理に失敗しました。下書きは残っています"
             return apply_page(request, message=message, applied=labels)
         return apply_page(request, applied=labels)
+
+    @app.get("/editor/publish", response_class=HTMLResponse)
+    def publish_form(request: Request) -> HTMLResponse:
+        """反映済みの未公開差分をまとめて表示する。コミットも送信もしない。"""
+        changes = unpublished_changes(content_dir, drafts)
+        return templates.TemplateResponse(
+            request, "editor_publish.html", {"changes": changes}
+        )
 
     def replace_game(game: Game) -> None:
         """進行中のゲームを、自動枠から新しい定義で読み直す。
@@ -1099,8 +1112,9 @@ def create_app(
         dict[TableKey, TableText | None],
         dict[str, CharacterText | None],
         dict[str, RequestText | None],
+        tuple[Path, ...],
     ]:
-        """共有ゲームの状態を確かめてから書き込み、定義を差し替える。反映前の内容を返す。
+        """共有ゲームの状態を確かめてから書き込み、定義を差し替える。反映前の内容と書いたファイルを返す。
 
         確認から差し替えまでの間に別端末でセッションが始まらないよう、開始と排他にする。
         """
@@ -1109,7 +1123,7 @@ def create_app(
             game = shared.get("game")
             if game is not None and game.session is not None:
                 raise ApplyRefused("セッション中は反映できません")
-            new = apply_drafts(
+            new, written = apply_drafts(
                 content_dir, definitions, drafts, selected, characters, requests
             )
             before = {
@@ -1123,7 +1137,7 @@ def create_app(
             definitions = new
             if game is not None:
                 replace_game(game)
-            return before, before_characters, before_requests
+            return before, before_characters, before_requests, written
 
     @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:

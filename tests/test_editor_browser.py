@@ -23,6 +23,7 @@ from .test_browser import (
     _serve,
     _watch,
 )
+from .test_publish import _repo
 
 LABEL = "アカリ・会話・成功・開始時の好感度50以上・候補1"
 
@@ -372,6 +373,39 @@ def test_スマホで新しい依頼を書いて保存すると再読み込み�
                 "target": 0,
                 "reward": 50,
             }
+            assert problems == []
+        finally:
+            context.close()
+
+
+@pytest.mark.parametrize("viewport", PHONES)
+def test_スマホで反映した差分を横スクロールなしに公開前の確認画面で読める(
+    browser: Browser, tmp_path: Path, viewport
+):
+    size = VIEWPORTS[viewport]
+    touch = size["touch"]
+    content = _repo(tmp_path)
+    long_line = "「" + "とても長い台詞" * 20 + "」"
+    with _serve(tmp_path, "--content-dir", str(content)) as url:
+        context = _new_context(browser, viewport)
+        page = context.new_page()
+        problems = _watch(page)
+        try:
+            _open_line(page, url, touch)
+            page.get_by_label("通常の台詞・候補1", exact=True).fill(long_line)
+            _press(page.get_by_role("button", name="下書き保存"), touch)
+            expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+            page.goto(f"{url}/editor/apply")
+            _press(page.get_by_role("checkbox", name="アカリ・会話・成功"), touch)
+            _press(page.get_by_role("button", name="選んだ下書きを反映"), touch)
+            expect(page.get_by_role("status")).to_contain_text("反映しました")
+
+            _press(page.get_by_role("link", name="公開前に差分を確認する"), touch)
+
+            changed = page.get_by_role("region", name="dialogue/akari.json")
+            expect(changed).to_contain_text(long_line)
+            expect(page.get_by_text("公開できません")).to_have_count(0)
+            _assert_fits(page, size["width"])
             assert problems == []
         finally:
             context.close()

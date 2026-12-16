@@ -743,6 +743,29 @@ class DraftStore:
                 if request_draft is not None and request_draft.version == version:
                     (self._requests / f"{request_id}.json").unlink()
 
+    @property
+    def _files_path(self) -> Path:
+        return self.root / "applied_files.json"
+
+    def record_files(self, content_dir: Path, paths: Iterable[Path]) -> None:
+        """反映で書いたコンテンツのファイルの今の内容の SHA-256 を、相対パスごとに記録する。
+
+        公開前の確認で、反映以外で変わったファイルを見分けるのに使う。
+        """
+        with self._lock:
+            files = self.applied_files()
+            for path in paths:
+                key = path.relative_to(content_dir).as_posix()
+                files[key] = sha256(path.read_bytes()).hexdigest()
+            self.root.mkdir(parents=True, exist_ok=True)
+            write_json(self._files_path, files)
+
+    def applied_files(self) -> dict[str, str]:
+        """反映で最後に書いたときのファイルの SHA-256 を、コンテンツディレクトリからの相対パスごとに返す。"""
+        if not self._files_path.is_file():
+            return {}
+        return json.loads(self._files_path.read_text(encoding="utf-8"))
+
     def _read_applied(self) -> list[dict[str, Any]]:
         if not self._applied_path.is_file():
             return []
@@ -994,8 +1017,10 @@ def apply_drafts(
     selected: Mapping[TableKey, int],
     characters: Mapping[str, int] | None = None,
     requests: Mapping[str, int] | None = None,
-) -> Definitions:
-    """選んだ人物・台詞表・依頼の下書きをコンテンツに書き、読み直した定義を返す。下書きは消さない。
+) -> tuple[Definitions, tuple[Path, ...]]:
+    """選んだ人物・台詞表・依頼の下書きをコンテンツに書き、読み直した定義と書いたファイルを返す。
+
+    下書きは消さない。
 
     selected は選んだ台詞表、characters は選んだ人物、requests は選んだ依頼と、それぞれ
     反映画面を開いた時点の下書きの版。依頼は反映後の依頼全体で参照切れと前提の循環を
@@ -1095,7 +1120,7 @@ def apply_drafts(
         for path in sorted(data, key=lambda p: p.parent.name != "dialogue"):
             written.append(path)
             write_content_json(path, data[path])
-        return load_definitions(content_dir)
+        return load_definitions(content_dir), tuple(written)
     except BaseException:
         # 書き込んだファイルを元に戻し（新しく作ったファイルは消し）、元の定義で遊べる状態を保つ
         for path in written:
