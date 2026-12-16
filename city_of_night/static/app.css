@@ -660,7 +660,8 @@ nav {
   font-size: 0.875em;
 }
 
-.draft-mark {
+.draft-mark,
+.table-state {
   padding: 0 0.4rem;
   border: 1px solid var(--accent);
   font-size: 0.875em;

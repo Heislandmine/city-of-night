@@ -507,3 +507,43 @@ def test_開始時の好感度ごとのキスの境界(affection, mood, rejectio
     response = session.play_turn("キス")
     assert response.action.success is (rejection is not None)
     assert response.details.rejection == rejection
+
+
+def _with_tables(session, tables: dict) -> None:
+    """セッションの人物の台詞に、成功だけの台詞表を加える。"""
+    from city_of_night.dialogue import parse_dialogue
+
+    data = {
+        command: {"success": {"rules": rules, "default": default}}
+        for command, (rules, default) in tables.items()
+    }
+    session.dialogue = MappingProxyType({**session.dialogue, **parse_dialogue(data)})
+
+
+def test_切り替えの台詞表があれば規則と候補から口上を選ぶ():
+    session = start_session(SAMPLE)
+    rule = {"conditions": [{"item": "affection", "min": 30}], "lines": ["「似合う？」"]}
+    _with_tables(session, {"equip_perfume": ([rule], ["「つけてみた」"])})
+    shown = []
+    session.choose_line = lambda lines: shown.append(lines) or lines[-1]
+    assert session.play_turn("香水装着").line == "「似合う？」"
+    assert shown == [("「似合う？」",)]
+
+
+def test_自動実行の台詞表があれば装着中のターンの自動の口上をそこから選ぶ():
+    session = start_session(SAMPLE)
+    _with_tables(session, {"perfume": ([], ["「甘い香り」"])})
+    session.play_turn("香水装着")
+    session.play_turn("照明オン")
+    lines = {auto.command_id: auto.line for auto in session.play_turn("会話").automatic}
+    assert lines == {"perfume": "「甘い香り」", "light": "「落ち着く明るさだね」"}
+
+
+def test_台詞表のない行動は人物によらない固定文の口上のまま():
+    session = start_session(SAMPLE)
+    _with_tables(session, {"equip_perfume": ([], ["「つけてみた」"])})
+    session.play_turn("香水装着")
+    assert session.play_turn("香水解除").line == "「香水を外したよ」"
+    assert session.play_turn("照明オン").line == "「照明オンにしたよ」"
+    automatic = session.play_turn("照明オフ").automatic
+    assert [auto.line for auto in automatic] == ["「落ち着く明るさだね」"]

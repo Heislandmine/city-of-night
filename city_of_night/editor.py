@@ -12,7 +12,7 @@ from threading import Lock
 from types import MappingProxyType
 from typing import Any
 
-from . import write_json
+from . import voiced_commands, write_json
 from .character_editor import (
     EXPERIENCES,
     ID_PATTERN,
@@ -46,10 +46,14 @@ from .request_editor import (
     request_text,
 )
 
-COMMANDS = {"talk": "会話", "kiss": "キス"}
+COMMANDS = {"talk": "会話", "kiss": "キス", **voiced_commands()}
 OUTCOMES = {"success": "成功", "failure": "失敗"}
 # ゲームが必ず参照する台詞表（コマンド・成否）。会話は失敗しない
 REQUIRED_TABLES = (("talk", "success"), ("kiss", "success"), ("kiss", "failure"))
+# ゲームが使う台詞表。装着・環境の口上は台詞表がなければ固定文を使い、成功だけ
+GAME_TABLES = REQUIRED_TABLES + tuple(
+    (command, "success") for command in voiced_commands()
+)
 # 規則の位置で、どの規則にも一致しないときの通常の台詞を表す値
 DEFAULT_RULE = "default"
 
@@ -1098,6 +1102,7 @@ def apply_drafts(
         for key in selected
         if key.character in definitions.characters
         and find_table(definitions, key) is None
+        and (key.command, key.outcome) not in GAME_TABLES
     ]
     if unknown:
         raise ApplyRefused(*(f"{key.path}：台詞がありません" for key in unknown))
@@ -1150,7 +1155,8 @@ def apply_drafts(
                 raw = files[path] = path.read_bytes()
                 data[path] = json.loads(raw)
             dialogue = data[path]
-            current = dialogue[key.command][key.outcome]
+            # 登録済みの人物のまだない台詞表なら None
+            current = dialogue.get(key.command, {}).get(key.outcome)
         reasons.extend(
             f"{label}：{reason}"
             for reason in _apply_problems(found.get(key), version, current)
@@ -1378,7 +1384,7 @@ def _dialogue_path(content_dir: Path, character: str) -> Path:
 def _apply_problems(draft: Draft | None, version: int, current: object) -> list[str]:
     """反映できない理由。current は台詞ファイルにある今の台詞表のJSON。
 
-    未登録の人物の台詞表（current が None）は、元の台詞表と照合しない。
+    台詞ファイルにまだない台詞表（current が None）は、元の台詞表と照合しない。
     """
     if draft is None:
         return ["下書きがありません"]

@@ -275,7 +275,6 @@ def test_未登録の人物の画面で必要な台詞のひな形を案内し�
     page = client.get("/editor/characters/haru").text
     assert "下書きあり" in page
     assert client.get("/editor/dialogue/haru/talk/failure").status_code == 404
-    assert "/editor/dialogue/akari" not in client.get("/editor/characters/akari").text
     assert not (content / "dialogue" / "haru.json").exists()
 
 
@@ -540,3 +539,42 @@ def test_外部サイトからの人物の保存は拒否し何も書き込ま�
     response = client.post("/editor/characters/akari", data=form, headers=cross)
     assert response.status_code == 403
     assert not (tmp_path / "drafts").exists()
+
+
+def test_登録済みの人物の画面にゲームが使う台詞表を作成済み下書きあり未作成の状態付きで並べる(
+    tmp_path: Path,
+):
+    content = _copy(tmp_path)
+    client = _client(tmp_path, content)
+    _write_dialogue(client, "akari/equip_perfume/success", "「どうかな」")
+
+    page = client.get("/editor/characters/akari").text
+
+    links = re.findall(
+        r'href="/editor/dialogue/akari/([^"]+)"><span>([^<]*)</span>'
+        r'<span class="table-state">([^<]*)</span>',
+        page,
+    )
+    assert links[:5] == [
+        ("talk/success", "アカリ・会話・成功", "作成済み"),
+        ("kiss/success", "アカリ・キス・成功", "作成済み"),
+        ("kiss/failure", "アカリ・キス・失敗", "作成済み"),
+        ("equip_perfume/success", "アカリ・香水装着・成功", "下書きあり"),
+        ("remove_perfume/success", "アカリ・香水解除・成功", "未作成"),
+    ]
+    assert [label for _, label, _ in links[5:]] == [
+        f"アカリ・{name}・成功"
+        for name in (
+            "アクセサリー装着",
+            "アクセサリー解除",
+            "照明オン",
+            "照明オフ",
+            "BGMオン",
+            "BGMオフ",
+            "香水",
+            "アクセサリー",
+            "照明",
+            "BGM",
+        )
+    ]
+    assert {state for _, _, state in links[5:]} == {"未作成"}

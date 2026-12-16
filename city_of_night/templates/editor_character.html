@@ -51,6 +51,11 @@
 <p class="editor-hint">ゲームに反映するには、次の台詞をすべて書いて人物と一緒に反映してください。</p>
 <ul class="dialogue-list">{% for key, label, drafted in templates %}<li><a class="dialogue-item" href="{{ root }}/editor/dialogue/{{ key.path }}"><span>{{ label }}</span>{% if drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>{% endfor %}</ul>
 </section>{% endif %}
+{% if tables %}<section class="templates" aria-label="台詞">
+<h2>台詞</h2>
+<p class="editor-hint">ゲームが使う台詞表です。装着・環境の口上は、未作成なら決まった口上を使います。</p>
+<ul class="dialogue-list">{% for key, label, state in tables %}<li><a class="dialogue-item" href="{{ root }}/editor/dialogue/{{ key.path }}"><span>{{ label }}</span><span class="table-state">{{ state }}</span></a></li>{% endfor %}</ul>
+</section>{% endif %}
 <nav class="editor-nav">
 <a href="{{ root }}/editor/characters">人物の一覧へ</a>
 <a href="{{ root }}/">ゲームに戻る</a>

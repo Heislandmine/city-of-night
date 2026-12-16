@@ -23,6 +23,7 @@ from .character_editor import (
 from .commands import FINISH, command_menu, find_item
 from .editor import (
     COMMANDS,
+    GAME_TABLES,
     OUTCOMES,
     REQUIRED_TABLES,
     SELECT_FILTERS,
@@ -386,13 +387,20 @@ def create_app(
     def table_or_404(key: TableKey) -> TableText:
         """台詞ファイルにある台詞表を入力欄の値にして返す。
 
-        未登録の人物の下書きがあれば、必要な台詞表はひな形から書き始められる。
+        登録済みの人物ならゲームが使う台詞表を、未登録の人物の下書きがあれば必要な
+        台詞表を、ひな形から書き始められる。
         """
         table = find_table(definitions, key)
         if table is not None:
             return table_text(table)
-        required = (key.command, key.outcome) in REQUIRED_TABLES
-        if required and draft_name(key.character) is not None:
+        tables = (
+            GAME_TABLES
+            if key.character in definitions.characters
+            else REQUIRED_TABLES
+            if draft_name(key.character) is not None
+            else ()
+        )
+        if (key.command, key.outcome) in tables:
             return TEMPLATE_TABLE
         raise HTTPException(404, "台詞がありません")
 
@@ -543,6 +551,14 @@ def create_app(
             request, "editor_characters.html", {"characters": characters}
         )
 
+    def table_state(key: TableKey) -> str:
+        """人物の画面に出す台詞表の状態。下書きがあれば作成済みより優先する。"""
+        if drafts.get(key) is not None:
+            return "下書きあり"
+        if find_table(definitions, key) is not None:
+            return "作成済み"
+        return "未作成"
+
     def character_page(
         request: Request,
         character_id: str | None,
@@ -580,6 +596,15 @@ def create_app(
                         for command, outcome in REQUIRED_TABLES
                     )
                 ],
+                "tables": [
+                    (key, label(key), table_state(key))
+                    for key in (
+                        TableKey(character_id, command, outcome)
+                        for command, outcome in GAME_TABLES
+                    )
+                ]
+                if character_id is not None and registered
+                else [],
             },
             status_code=status,
         )
