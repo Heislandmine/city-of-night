@@ -2,6 +2,7 @@
 {% block main %}
 <main id="screen" class="title">
 <h1>City of Night</h1>
+{% if notice %}<p class="message" role="alert">{{ notice }}</p>{% endif %}
 <form method="post" action="{{ root }}/new"{% if playing %} data-confirm="進行中のゲームを破棄して新規開始しますか？"{% endif %}>
 <button type="submit">新規開始</button>
 </form>

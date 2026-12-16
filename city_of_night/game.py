@@ -31,8 +31,14 @@ def has_save(save_dir: Path, slot: Slot = "auto") -> bool:
 
 @dataclass(frozen=True)
 class SaveSummary:
+    """保存枠の要約。readable が偽なら日付と所持金を読めない保存データ。"""
+
     day: int
     money: int
+    readable: bool = True
+
+
+_UNREADABLE = SaveSummary(0, 0, readable=False)
 
 
 def saved_slots(save_dir: Path) -> dict[Slot, SaveSummary | None]:
@@ -40,11 +46,15 @@ def saved_slots(save_dir: Path) -> dict[Slot, SaveSummary | None]:
     result: dict[Slot, SaveSummary | None] = {}
     for slot in ("auto", *_MANUAL_SLOTS):
         path = _slot_path(save_dir, slot)
-        if path.is_file():
-            data = json.loads(path.read_text(encoding="utf8"))
-            result[slot] = SaveSummary(data["day"], data["money"])
-        else:
+        if not path.is_file():
             result[slot] = None
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf8"))
+            result[slot] = SaveSummary(int(data["day"]), int(data["money"]))
+        except OSError, UnicodeDecodeError, ValueError, KeyError, TypeError:
+            # 一覧は開けるようにし、その枠だけ読めないと示す
+            result[slot] = _UNREADABLE
     return result
 
 
@@ -196,13 +206,6 @@ class Game:
     @property
     def prototype_finished(self) -> bool:
         return self.active is None and not self.available_requests()
-
-    def replace_definitions(self, definitions: Definitions) -> None:
-        """定義を差し替える。新しく加わった人物は初期値で加える（次の自動保存で残る）。"""
-        self.definitions = definitions
-        for key, d in definitions.characters.items():
-            if key not in self.people:
-                self.people[key] = _initial_person(key, d)
 
     def update_person(self, character: Character, stamina: int) -> None:
         self.people[character.character_id] = Person(character, stamina)
@@ -406,22 +409,32 @@ def new_game(
     *,
     choose_line: Callable[[Sequence[str]], str] = random.choice,
 ) -> Game:
-    people = {key: _initial_person(key, d) for key, d in definitions.characters.items()}
-    return Game(definitions, people, {}, save_dir=save_dir, choose_line=choose_line)
+    data = definitions
+    people = {
+        key: Person(
+            Character(
+                d.profile.name,
+                d.affection,
+                d.experience,
+                MappingProxyType(dict.fromkeys(d.experience, 0)),
+                character_id=key,
+            ),
+            d.max_stamina,
+        )
+        for key, d in data.characters.items()
+    }
+    return Game(data, people, {}, save_dir=save_dir, choose_line=choose_line)
 
 
-def _initial_person(key: str, d: CharacterDefinition) -> Person:
-    """定義の初期値の人物。アビリティはすべてLv.0から始める。"""
-    return Person(
-        Character(
-            d.profile.name,
-            d.affection,
-            d.experience,
-            MappingProxyType(dict.fromkeys(d.experience, 0)),
-            character_id=key,
-        ),
-        d.max_stamina,
-    )
+class SaveIncompatible(Exception):
+    """保存データを今の定義で復元できない。reason は利用者に見せる理由。
+
+    開発中は旧セーブとの互換性を保証しないため、移行せずに読み込みを諦める。
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 def load_game(
@@ -431,10 +444,38 @@ def load_game(
     definitions: Definitions,
     choose_line: Callable[[Sequence[str]], str] = random.choice,
 ) -> Game:
+    """保存枠から進行を復元する。
+
+    空の枠は ValueError、今の定義と合わない・読めない保存データは SaveIncompatible。
+    """
     path = _slot_path(save_dir, slot)
     if not path.exists():
         raise ValueError("保存データがありません")
-    data = json.loads(path.read_text(encoding="utf8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf8"))
+    except OSError, UnicodeDecodeError, json.JSONDecodeError:
+        raise SaveIncompatible("保存データを読めません") from None
+    try:
+        return _restore(data, definitions, save_dir, choose_line)
+    except SaveIncompatible:
+        raise
+    except AttributeError, KeyError, TypeError, ValueError:
+        raise SaveIncompatible("保存データの形式が正しくありません") from None
+
+
+def _restore(
+    data: dict,
+    definitions: Definitions,
+    save_dir: Path,
+    choose_line: Callable[[Sequence[str]], str],
+) -> Game:
+    requests = [*([data["active"]] if data["active"] else []), *data["finished"]]
+    for request_id in requests:
+        if request_id not in definitions.requests:
+            raise SaveIncompatible(f"依頼 {request_id} がありません")
+    for key in data["people"]:
+        if key not in definitions.characters:
+            raise SaveIncompatible(f"人物 {key} がいません")
     game = new_game(definitions, save_dir, choose_line=choose_line)
     game.day = data["day"]
     game.money = data["money"]
