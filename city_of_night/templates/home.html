@@ -15,11 +15,13 @@
 {% if contract and not game.session_done %}<form method="post" action="{{ root }}/session/start"><button type="submit">セッション開始</button></form>{% endif %}
 {% if game.prototype_finished %}{% include "prototype_end.html" %}{% else %}
 <form method="post" action="{{ root }}/next-day"><button type="submit">翌日へ</button></form>
-{% set offers = game.available_requests() %}
-{% include "requests.html" %}
 {% endif %}
+{# 使わないときは閉じておく入口。同時に開くのは1つだけ #}
+<footer id="home-menu" class="menu">
+{% if not game.prototype_finished %}{% set offers = game.available_requests() %}{% include "requests.html" %}{% endif %}
 {% with saving = true %}{% include "slots.html" %}{% endwith %}
-<nav><a href="{{ root }}/title">タイトルへ</a></nav>
-{% include "settings.html" %}
+<a href="{{ root }}/title">タイトルへ</a>
+{% with menu = true %}{% include "settings.html" %}{% endwith %}
+</footer>
 </main>
 {% endblock %}

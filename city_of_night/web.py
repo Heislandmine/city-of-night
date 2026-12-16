@@ -292,7 +292,7 @@ def create_app(save_dir: Path, content_dir: Path, root_path: str = "") -> FastAP
             message = f"保存できません：{error}"
         return templates.TemplateResponse(
             request,
-            "slots.html",
+            "slot_list.html",
             {"slots": saved_slots(save_dir), "saving": True, "message": message},
         )
 

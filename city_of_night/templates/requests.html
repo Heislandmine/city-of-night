@@ -1,8 +1,9 @@
 {% macro goal_label(goal) -%}
 {% if goal.stat == "affection" %}好感度 {{ goal.target }}以上{% else %}{{ goal.stat }}アビリティ Lv{{ goal.target }}以上{% endif %}
 {%- endmacro %}
+<details name="home-menu" class="menu-panel">
+<summary>依頼一覧</summary>
 <section id="requests" class="requests">
-<h2>依頼一覧</h2>
 <ul>
 {% for offer in offers if not contract or offer.id != contract.offer.id %}
 <li>
@@ -22,3 +23,4 @@
 {% endfor %}
 </ul>
 </section>
+</details>

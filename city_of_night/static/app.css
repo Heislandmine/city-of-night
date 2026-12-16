@@ -70,8 +70,6 @@ body {
 }
 
 .home h1,
-.slots h2,
-.requests h2,
 .contract h2,
 .settlement h2,
 .prototype-end h2 {
@@ -538,8 +536,51 @@ nav {
 }
 
 /* タイトルの設定欄は保存枠の一覧と幅をそろえる */
+.title > .slots summary {
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
 .title > .settings {
   width: 100%;
   max-width: 32rem;
   text-align: left;
+}
+
+/* 拠点のフッター。入口を横に並べ、開いた項目の中身はその下に全幅で出して本文を押し下げる */
+.menu {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 1.5rem;
+  margin-top: 1rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.menu > details {
+  display: contents;
+}
+
+.menu > details > summary,
+.menu > a {
+  display: list-item;
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.menu > a {
+  display: block;
+}
+
+.menu > details::details-content {
+  order: 1;
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.menu > details:not([open])::details-content {
+  display: none;
 }
