@@ -524,11 +524,11 @@ def create_app(
     def character_list(request: Request) -> HTMLResponse:
         found = drafts.character_drafts()
         characters = [
-            (key, definition.profile.name, key in found, True)
+            (key, definition.profile.name, key in found, True, definition.disabled)
             for key, definition in definitions.characters.items()
         ]
         characters.extend(
-            (key, draft.character.name or key, True, False)
+            (key, draft.character.name or key, True, False, False)
             for key, draft in found.items()
             if key not in definitions.characters
         )
@@ -704,11 +704,11 @@ def create_app(
     def request_list(request: Request) -> HTMLResponse:
         found = drafts.request_drafts()
         rows = [
-            (key, r.title, key in found, True)
+            (key, r.title, key in found, True, r.disabled)
             for key, r in definitions.requests.items()
         ]
         rows.extend(
-            (key, draft.request.title or key, True, False)
+            (key, draft.request.title or key, True, False, False)
             for key, draft in found.items()
             if key not in definitions.requests
         )
@@ -718,7 +718,10 @@ def create_app(
 
     def character_choices() -> list[tuple[str, str]]:
         """対象人物の選択欄。登録済みの人物と未登録の人物の下書き。"""
-        choices = [(k, d.profile.name) for k, d in definitions.characters.items()]
+        choices = [
+            (k, d.profile.name + ("（無効）" if d.disabled else ""))
+            for k, d in definitions.characters.items()
+        ]
         choices.extend(
             (k, f"{d.character.name or k}（未登録）")
             for k, d in drafts.character_drafts().items()
@@ -972,7 +975,8 @@ def create_app(
                     (
                         key,
                         character_label(key)
-                        + ("" if key in definitions.characters else "（新しい人物）"),
+                        + ("" if key in definitions.characters else "（新しい人物）")
+                        + ("（無効）" if draft.character.disabled else ""),
                         draft,
                         character_problems(draft.character),
                     )
@@ -986,7 +990,8 @@ def create_app(
                     (
                         key,
                         request_label(key)
-                        + ("" if key in definitions.requests else "（新しい依頼）"),
+                        + ("" if key in definitions.requests else "（新しい依頼）")
+                        + ("（無効）" if draft.request.disabled else ""),
                         draft,
                         [
                             problem_text(field, reason)

@@ -126,3 +126,25 @@ def test_only_full_completion_unlocks_next_offer():
     g.accept_request("rei1")
     g.settle()
     assert [o.id for o in g.available_requests()] == ["akari2", "mio1"]
+
+
+def test_無効な依頼と無効な人物の依頼は候補から外れ受注できない():
+    data = sample()
+    requests = dict(data.requests)
+    requests["akari1"] = replace(requests["akari1"], disabled=True)
+    characters = dict(data.characters)
+    characters["rei"] = replace(characters["rei"], disabled=True)
+    g = game.new_game(
+        replace(
+            data,
+            requests=MappingProxyType(requests),
+            characters=MappingProxyType(characters),
+        )
+    )
+
+    assert [o.id for o in g.available_requests()] == ["mio1"]
+    for request_id in ("akari1", "rei1"):
+        with pytest.raises(ValueError, match="候補にない依頼です"):
+            g.accept_request(request_id)
+    g.accept_request("mio1")
+    assert g.current_contract() is not None
