@@ -66,7 +66,13 @@ from .game import (
     new_game,
     saved_slots,
 )
-from .publish import unpublished_changes
+from .publish import (
+    PublishRefused,
+    PushFailed,
+    publish,
+    push,
+    unpublished_changes,
+)
 from .request_editor import (
     STATS,
     RequestText,
@@ -1078,10 +1084,69 @@ def create_app(
     @app.get("/editor/publish", response_class=HTMLResponse)
     def publish_form(request: Request) -> HTMLResponse:
         """反映済みの未公開差分をまとめて表示する。コミットも送信もしない。"""
+        return publish_page(request)
+
+    def publish_page(
+        request: Request,
+        *,
+        message: str | None = None,
+        reasons: Sequence[str] = (),
+        detail: str = "",
+        status: int = 200,
+    ) -> HTMLResponse:
+        """公開前の確認画面。message・reasons・detail は公開の結果と理由、Gitの出力。"""
         changes = unpublished_changes(content_dir, drafts)
         return templates.TemplateResponse(
-            request, "editor_publish.html", {"changes": changes}
+            request,
+            "editor_publish.html",
+            {
+                "changes": changes,
+                "message": message,
+                "reasons": reasons,
+                "detail": detail,
+                "unsent": drafts.unsent(),
+            },
+            status_code=status,
         )
+
+    async def run_publish(request: Request, action: Callable[[], None]) -> HTMLResponse:
+        """反映と排他にして公開か再送信を行い、結果の画面を返す。"""
+
+        def run() -> None:
+            with game_lock:
+                action()
+
+        try:
+            await run_in_threadpool(run)
+        except PublishRefused as error:
+            return publish_page(
+                request, message=str(error), reasons=error.reasons, status=409
+            )
+        except PushFailed as error:
+            return publish_page(
+                request, message=str(error), detail=error.detail, status=502
+            )
+        return publish_page(request, message="公開しました")
+
+    @app.post("/editor/publish", response_class=HTMLResponse)
+    async def publish_changes(request: Request) -> HTMLResponse:
+        """確認した未公開差分をコミットし、upstream へ送る。"""
+        labels = [
+            text
+            for a in reversed(drafts.applied())
+            if (text := applied_label(a.key)) is not None
+        ]
+        message = "Webエディターから公開：" + "、".join(labels)
+
+        digest = (await read_form(request)).get("digest", "")
+        return await run_publish(
+            request, lambda: publish(content_dir, drafts, digest, message)
+        )
+
+    @app.post("/editor/publish/retry", response_class=HTMLResponse)
+    async def retry_publish(request: Request) -> HTMLResponse:
+        """コミット済みで未送信の公開を送り直す。新しいコミットは作らない。"""
+        return await run_publish(request, lambda: push(content_dir, drafts))
 
     def replace_game(game: Game) -> None:
         """進行中のゲームを、自動枠から新しい定義で読み直す。
