@@ -35,6 +35,7 @@ from .editor import (
     DraftStore,
     LineKey,
     Preview,
+    RequestKey,
     StaleDraft,
     TableKey,
     TableText,
@@ -47,6 +48,7 @@ from .editor import (
     item_choices,
     parse_table_form,
     preview_of,
+    problem_text,
     table_label,
     table_problems,
     table_summary,
@@ -62,6 +64,14 @@ from .game import (
     load_game,
     new_game,
     saved_slots,
+)
+from .request_editor import (
+    STATS,
+    RequestText,
+    apply_goal_op,
+    parse_request_form,
+    request_problems,
+    request_text,
 )
 
 _PACKAGE = Path(__file__).parent
@@ -673,6 +683,229 @@ def create_app(
         url = f"{root_path}/editor/characters/{character_id}?saved=1"
         return RedirectResponse(url, status_code=303)
 
+    @app.get("/editor/requests", response_class=HTMLResponse)
+    def request_list(request: Request) -> HTMLResponse:
+        found = drafts.request_drafts()
+        rows = [
+            (key, r.title, key in found, True)
+            for key, r in definitions.requests.items()
+        ]
+        rows.extend(
+            (key, draft.request.title or key, True, False)
+            for key, draft in found.items()
+            if key not in definitions.requests
+        )
+        return templates.TemplateResponse(
+            request, "editor_requests.html", {"requests": rows}
+        )
+
+    def character_choices() -> list[tuple[str, str]]:
+        """対象人物の選択欄。登録済みの人物と未登録の人物の下書き。"""
+        choices = [(k, d.profile.name) for k, d in definitions.characters.items()]
+        choices.extend(
+            (k, f"{d.character.name or k}（未登録）")
+            for k, d in drafts.character_drafts().items()
+            if k not in definitions.characters
+        )
+        return choices
+
+    def prerequisite_choices(request_id: str | None) -> list[tuple[str, str]]:
+        """前提依頼の選択欄。登録済みの依頼とほかの依頼の下書き（自分自身は除く）。"""
+        choices = [
+            (k, r.title) for k, r in definitions.requests.items() if k != request_id
+        ]
+        choices.extend(
+            (k, f"{d.request.title or k}（未登録）")
+            for k, d in drafts.request_drafts().items()
+            if k not in definitions.requests and k != request_id
+        )
+        return choices
+
+    def target_profile(character: str) -> CharacterText | None:
+        """プレビューに出す対象人物。未登録なら下書きの値、どちらもなければ None。"""
+        definition = definitions.characters.get(character)
+        if definition is not None:
+            return character_text(definition)
+        draft = drafts.get_character(character)
+        return None if draft is None else draft.character
+
+    def draft_request_problems(
+        request_id: str, text: RequestText
+    ) -> list[tuple[str, str]]:
+        """編集画面に出す理由。登録済みと下書きの人物・依頼をすべて参照できるものとする。"""
+        prerequisites = {k: r.prerequisite for k, r in definitions.requests.items()}
+        prerequisites |= {
+            k: d.request.prerequisite or None
+            for k, d in drafts.request_drafts().items()
+        }
+        characters = {*definitions.characters, *drafts.character_drafts()}
+        return request_problems(request_id, text, characters, prerequisites)
+
+    def request_page(
+        request: Request,
+        request_id: str | None,
+        *,
+        text: RequestText,
+        version: int,
+        new_id: str = "",
+        message: str | None = None,
+        saved: bool = False,
+        preview: bool = False,
+        status: int = 200,
+    ) -> HTMLResponse:
+        """依頼の編集画面。request_id が None なら新しい依頼（IDを入力する）。"""
+        problems: dict[str, list[str]] = {}
+        for field, reason in draft_request_problems(request_id or new_id, text):
+            problems.setdefault(field, []).append(reason)
+        return templates.TemplateResponse(
+            request,
+            "editor_request.html",
+            {
+                "request_id": request_id,
+                "registered": request_id in definitions.requests,
+                "new_id": new_id,
+                "text": text,
+                "version": version,
+                "message": message,
+                "saved": saved,
+                "preview": preview,
+                "stats": STATS,
+                "characters": character_choices(),
+                "prerequisites": prerequisite_choices(request_id),
+                "profile": target_profile(text.character) if preview else None,
+                "problems": problems,
+            },
+            status_code=status,
+        )
+
+    def read_request_form(form: dict[str, str]) -> RequestText:
+        try:
+            return parse_request_form(form)
+        except ValueError:
+            raise HTTPException(400, "入力欄の値を読めません") from None
+
+    @app.get("/editor/requests/new", response_class=HTMLResponse)
+    def new_request(request: Request) -> HTMLResponse:
+        return request_page(request, None, text=RequestText(), version=0)
+
+    @app.post("/editor/requests/new", response_model=None)
+    async def post_new_request(request: Request) -> Response:
+        """IDを確かめて新しい依頼の下書きを保存する。保存以外の操作は何も保存しない。"""
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは保存できません")
+        form = await read_form(request)
+        text = read_request_form(form)
+        version = form_version(form)
+        new_id = form.get("id", "").strip()
+        op = form.get("op", "save")
+        if op != "save":
+            return request_page(
+                request,
+                None,
+                text=apply_goal_op(text, op),
+                version=version,
+                new_id=new_id,
+                preview=op == "preview",
+            )
+        try:
+            await run_in_threadpool(
+                drafts.save_request,
+                new_id,
+                text,
+                0,
+                None,
+                taken=set(definitions.requests),
+            )
+        except BadId as error:
+            return request_page(
+                request,
+                None,
+                text=text,
+                version=version,
+                new_id=new_id,
+                message=f"保存できません：{error}",
+                status=409,
+            )
+        except OSError:
+            return request_page(
+                request,
+                None,
+                text=text,
+                version=version,
+                new_id=new_id,
+                message="保存できません：下書きを書き込めませんでした。もう一度保存してください",
+                status=503,
+            )
+        url = f"{root_path}/editor/requests/{new_id}?saved=1"
+        return RedirectResponse(url, status_code=303)
+
+    def current_request(request_id: str) -> RequestText | None:
+        """コンテンツにある依頼を入力欄の値にして返す。未登録なら None。"""
+        found = definitions.requests.get(request_id)
+        return None if found is None else request_text(found)
+
+    @app.get("/editor/requests/{request_id}", response_class=HTMLResponse)
+    def edit_request(request: Request, request_id: str) -> HTMLResponse:
+        draft = drafts.get_request(request_id)
+        if draft is not None:
+            return request_page(
+                request,
+                request_id,
+                text=draft.request,
+                version=draft.version,
+                saved=request.query_params.get("saved") == "1",
+            )
+        current = current_request(request_id)
+        if current is None:
+            raise HTTPException(404, "依頼がありません")
+        return request_page(request, request_id, text=current, version=0)
+
+    @app.post("/editor/requests/{request_id}", response_model=None)
+    async def post_request(request: Request, request_id: str) -> Response:
+        """依頼の下書きを保存する。IDはURLのものを使い、入力欄からは変えられない。"""
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは保存できません")
+        current = current_request(request_id)
+        if current is None and drafts.get_request(request_id) is None:
+            raise HTTPException(404, "依頼がありません")
+        form = await read_form(request)
+        text = read_request_form(form)
+        version = form_version(form)
+        op = form.get("op", "save")
+        if op != "save":
+            return request_page(
+                request,
+                request_id,
+                text=apply_goal_op(text, op),
+                version=version,
+                preview=op == "preview",
+            )
+        try:
+            await run_in_threadpool(
+                drafts.save_request, request_id, text, version, current
+            )
+        except StaleDraft:
+            latest = drafts.get_request(request_id)
+            return request_page(
+                request,
+                request_id,
+                text=text,
+                version=latest.version if latest else 0,
+                message="保存できません：別の端末で先に保存されています。もう一度確認してから保存してください",
+                status=409,
+            )
+        except OSError:
+            return request_page(
+                request,
+                request_id,
+                text=text,
+                version=version,
+                message="保存できません：下書きを書き込めませんでした。もう一度保存してください",
+                status=503,
+            )
+        url = f"{root_path}/editor/requests/{request_id}?saved=1"
+        return RedirectResponse(url, status_code=303)
+
     def character_label(character: str) -> str:
         """「人物：ハル」のような表示。未登録なら下書きの名前を使う。"""
         name = draft_name(character)
@@ -681,8 +914,19 @@ def create_app(
             name = definition.profile.name if definition else character
         return f"人物：{name}"
 
-    def applied_label(key: TableKey | str) -> str | None:
-        """反映済みの人物・台詞表の表示。今の定義にないものは None。"""
+    def request_label(request_id: str) -> str:
+        """「依頼：花の市」のような表示。未登録なら下書きのタイトルを使う。"""
+        found = definitions.requests.get(request_id)
+        if found is not None:
+            return f"依頼：{found.title}"
+        draft = drafts.get_request(request_id)
+        title = draft.request.title.strip() if draft else ""
+        return f"依頼：{title or request_id}"
+
+    def applied_label(key: TableKey | str | RequestKey) -> str | None:
+        """反映済みの人物・台詞表・依頼の表示。今の定義にないものは None。"""
+        if isinstance(key, RequestKey):
+            return request_label(key.id) if key.id in definitions.requests else None
         if isinstance(key, str):
             return character_label(key) if key in definitions.characters else None
         return label(key) if find_table(definitions, key) is not None else None
@@ -721,6 +965,21 @@ def create_app(
                     (key, label(key), draft, table_problems(draft.table))
                     for key, draft in found.items()
                 ],
+                "requests": [
+                    (
+                        key,
+                        request_label(key)
+                        + ("" if key in definitions.requests else "（新しい依頼）"),
+                        draft,
+                        [
+                            problem_text(field, reason)
+                            for field, reason in draft_request_problems(
+                                key, draft.request
+                            )
+                        ],
+                    )
+                    for key, draft in drafts.request_drafts().items()
+                ],
                 "message": message,
                 "reasons": reasons,
                 "published": published,
@@ -750,13 +1009,18 @@ def create_app(
                 character: int(fields[f"version-character-{character}"][0])
                 for character in fields.get("character", [])
             }
+            requests = {
+                request_id: int(fields[f"version-request-{request_id}"][0])
+                for request_id in fields.get("request", [])
+            }
         except KeyError, TypeError, ValueError:
             raise HTTPException(400, "選んだ台詞表を読めません") from None
         labels = [character_label(c) for c in characters]
         labels += [label(key) for key in selected]
+        labels += [request_label(r) for r in requests]
         try:
-            before, before_characters = await run_in_threadpool(
-                apply_selected, selected, characters
+            before, before_characters, before_requests = await run_in_threadpool(
+                apply_selected, selected, characters, requests
             )
         except ApplyRefused as error:
             return apply_page(
@@ -776,6 +1040,8 @@ def create_app(
                 datetime.now(),
                 characters,
                 before_characters,
+                requests,
+                before_requests,
             )
         except OSError:
             message = "反映済みの記録と下書きの整理に失敗しました。下書きは残っています"
@@ -783,8 +1049,14 @@ def create_app(
         return apply_page(request, applied=labels)
 
     def apply_selected(
-        selected: dict[TableKey, int], characters: dict[str, int]
-    ) -> tuple[dict[TableKey, TableText | None], dict[str, CharacterText | None]]:
+        selected: dict[TableKey, int],
+        characters: dict[str, int],
+        requests: dict[str, int],
+    ) -> tuple[
+        dict[TableKey, TableText | None],
+        dict[str, CharacterText | None],
+        dict[str, RequestText | None],
+    ]:
         """共有ゲームの状態を確かめてから書き込み、定義を差し替える。反映前の内容を返す。
 
         確認から差し替えまでの間に別端末でセッションが始まらないよう、開始と排他にする。
@@ -794,7 +1066,9 @@ def create_app(
             game = shared.get("game")
             if game is not None and game.session is not None:
                 raise ApplyRefused("セッション中は反映できません")
-            new = apply_drafts(content_dir, definitions, drafts, selected, characters)
+            new = apply_drafts(
+                content_dir, definitions, drafts, selected, characters, requests
+            )
             before = {
                 key: None
                 if (table := find_table(definitions, key)) is None
@@ -802,10 +1076,11 @@ def create_app(
                 for key in selected
             }
             before_characters = {c: current_character(c) for c in characters}
+            before_requests = {r: current_request(r) for r in requests}
             definitions = new
             if game is not None:
-                game.definitions = definitions
-            return before, before_characters
+                game.replace_definitions(definitions)
+            return before, before_characters, before_requests
 
     @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:

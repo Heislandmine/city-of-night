@@ -1,0 +1,82 @@
+{% extends "layout.html" %}
+{% macro field_problems(problems, field) -%}
+{% if problems[field] %}<ul class="problems" id="problems-{{ field }}">{% for problem in problems[field] %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
+{%- endmacro %}
+{% block main %}
+{% set action = root ~ "/editor/requests/" ~ (request_id or "new") %}
+<main id="screen" class="editor">
+<h1>依頼の編集</h1>
+{% if request_id %}<p class="line-label">ID：{{ request_id }}{% if not registered %}（未登録）{% endif %}</p>{% endif %}
+<form id="request-editor" class="table-editor" method="post" action="{{ action }}">
+{# 入力欄でEnterを押したときに送られる既定のボタン #}
+<button type="submit" class="default-submit" name="op" value="save" tabindex="-1" aria-hidden="true">下書き保存</button>
+{% if saved %}<p class="message" role="status">下書きを保存しました</p>{% endif %}
+{% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
+{% if preview %}{# 拠点の依頼一覧の1件と同じ見た目で見せる #}
+<section class="preview requests" aria-label="プレビュー" tabindex="-1">
+<h2>プレビュー</h2>
+<p><strong>{{ text.title }}</strong></p>
+<p>{{ text.description }}</p>
+{% if profile %}<p>{{ profile.name }} {{ profile.age }}歳 {{ profile.job }}<br>{{ profile.intro }}</p>{% else %}<p>対象人物が選ばれていません</p>{% endif %}
+<p>契約期間 {{ text.days }}日</p>
+<ul class="goals">
+{% for goal in text.goals %}<li>{% if goal.stat == "affection" %}好感度 {{ goal.target }}以上{% else %}{{ goal.stat }}アビリティ Lv{{ goal.target }}以上{% endif %} {{ goal.reward }} G</li>
+{% endfor %}
+</ul>
+{% if text.bonus and text.bonus != "0" %}<p>全達成ボーナス {{ text.bonus }} G</p>{% endif %}
+</section>{% endif %}
+{% if problems %}<section class="problems-box">
+<h2>未完成の項目</h2>
+<p>下書きには保存できますが、ゲームに反映するには各項目の理由を直してください。</p>
+</section>{% endif %}
+<input type="hidden" name="version" value="{{ version }}">
+<input type="hidden" name="goals" value="{{ text.goals | length }}">
+<fieldset class="rule">
+<legend>依頼の内容</legend>
+{% if not request_id %}<p><label for="request-id">ID（英小文字で始め、英小文字・数字・_。登録後は変更できません）</label>
+<input id="request-id" name="id" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" value="{{ new_id }}"></p>{% endif %}
+<p><label for="request-title">タイトル</label><input id="request-title" name="title" type="text" value="{{ text.title }}"></p>{{ field_problems(problems, 'title') }}
+<p><label for="request-description">説明</label><textarea id="request-description" name="description" rows="3">{{ text.description }}</textarea></p>{{ field_problems(problems, 'description') }}
+<p><label for="request-character">対象人物</label><select id="request-character" name="character">
+{% set known = characters | map(attribute=0) | list %}{% if text.character not in known %}<option value="{{ text.character }}" selected>{% if text.character %}{{ text.character }}（存在しません）{% else %}選んでください{% endif %}</option>{% endif %}
+{% for key, name in characters %}<option value="{{ key }}"{% if key == text.character %} selected{% endif %}>{{ name }}</option>
+{% endfor %}</select></p>{{ field_problems(problems, 'character') }}
+<p><label for="request-days">契約期間（日）</label><input id="request-days" name="days" type="text" inputmode="numeric" value="{{ text.days }}"></p>{{ field_problems(problems, 'days') }}
+</fieldset>
+<fieldset class="rule">
+<legend>育成目標と報酬</legend>
+{% for goal in text.goals %}{% set n = loop.index %}<fieldset class="rule" id="goal-{{ n }}">
+<legend>目標{{ n }}</legend>
+{{ field_problems(problems, "goal-" ~ n) }}
+<p><label for="goal-{{ n }}-stat">目標{{ n }}の判定項目</label><select id="goal-{{ n }}-stat" name="goal-{{ n }}-stat">
+{% if goal.stat not in stats %}<option value="{{ goal.stat }}" selected>選んでください</option>{% endif %}
+{% for value, name in stats.items() %}<option value="{{ value }}"{% if value == goal.stat %} selected{% endif %}>{{ name }}</option>
+{% endfor %}</select></p>
+<p><label for="goal-{{ n }}-target">目標{{ n }}の目標値（以上）</label><input id="goal-{{ n }}-target" name="goal-{{ n }}-target" type="text" inputmode="numeric" value="{{ goal.target }}"></p>
+<p><label for="goal-{{ n }}-reward">目標{{ n }}の報酬（G）</label><input id="goal-{{ n }}-reward" name="goal-{{ n }}-reward" type="text" inputmode="numeric" value="{{ goal.reward }}"></p>
+<p class="candidate-actions"><button type="submit" class="op" name="op" value="goal-up:{{ n }}" aria-label="目標{{ n }}を上へ">上へ</button>
+<button type="submit" class="op" name="op" value="goal-down:{{ n }}" aria-label="目標{{ n }}を下へ">下へ</button>
+<button type="submit" class="op" name="op" value="remove-goal:{{ n }}">目標{{ n }}を削除</button></p>
+</fieldset>
+{% endfor %}{{ field_problems(problems, "goals") }}<p><button type="submit" class="op" name="op" value="add-goal">目標を追加</button></p>
+<p><label for="request-bonus">全達成ボーナス（G）</label><input id="request-bonus" name="bonus" type="text" inputmode="numeric" value="{{ text.bonus }}"></p>{{ field_problems(problems, 'bonus') }}
+</fieldset>
+<fieldset class="rule">
+<legend>前提依頼</legend>
+<p><label for="request-prerequisite">全目標を達成して精算すると現れる</label><select id="request-prerequisite" name="prerequisite">
+<option value=""{% if not text.prerequisite %} selected{% endif %}>なし</option>
+{% set known = prerequisites | map(attribute=0) | list %}{% if text.prerequisite and text.prerequisite not in known %}<option value="{{ text.prerequisite }}" selected>{{ text.prerequisite }}（存在しません）</option>{% endif %}
+{% for key, title in prerequisites %}<option value="{{ key }}"{% if key == text.prerequisite %} selected{% endif %}>{{ title }}</option>
+{% endfor %}</select></p>{{ field_problems(problems, "prerequisite") }}
+</fieldset>
+<p><button type="submit" class="op" name="op" value="preview">プレビュー</button></p>
+<div class="save-bar">
+<button type="submit" name="op" value="save">下書き保存</button>
+</div>
+</form>
+<nav class="editor-nav">
+<a href="{{ root }}/editor/requests">依頼の一覧へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

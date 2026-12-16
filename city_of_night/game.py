@@ -197,6 +197,13 @@ class Game:
     def prototype_finished(self) -> bool:
         return self.active is None and not self.available_requests()
 
+    def replace_definitions(self, definitions: Definitions) -> None:
+        """定義を差し替える。新しく加わった人物は初期値で加える（次の自動保存で残る）。"""
+        self.definitions = definitions
+        for key, d in definitions.characters.items():
+            if key not in self.people:
+                self.people[key] = _initial_person(key, d)
+
     def update_person(self, character: Character, stamina: int) -> None:
         self.people[character.character_id] = Person(character, stamina)
 
@@ -399,21 +406,22 @@ def new_game(
     *,
     choose_line: Callable[[Sequence[str]], str] = random.choice,
 ) -> Game:
-    data = definitions
-    people = {
-        key: Person(
-            Character(
-                d.profile.name,
-                d.affection,
-                d.experience,
-                MappingProxyType(dict.fromkeys(d.experience, 0)),
-                character_id=key,
-            ),
-            d.max_stamina,
-        )
-        for key, d in data.characters.items()
-    }
-    return Game(data, people, {}, save_dir=save_dir, choose_line=choose_line)
+    people = {key: _initial_person(key, d) for key, d in definitions.characters.items()}
+    return Game(definitions, people, {}, save_dir=save_dir, choose_line=choose_line)
+
+
+def _initial_person(key: str, d: CharacterDefinition) -> Person:
+    """定義の初期値の人物。アビリティはすべてLv.0から始める。"""
+    return Person(
+        Character(
+            d.profile.name,
+            d.affection,
+            d.experience,
+            MappingProxyType(dict.fromkeys(d.experience, 0)),
+            character_id=key,
+        ),
+        d.max_stamina,
+    )
 
 
 def load_game(
