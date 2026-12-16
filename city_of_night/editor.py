@@ -30,7 +30,21 @@ from .dialogue import (
     LineTable,
     parse_dialogue,
 )
-from .game import CharacterDefinition, Definitions, Profile, load_definitions
+from .game import (
+    CharacterDefinition,
+    Definitions,
+    Goal,
+    Profile,
+    Request,
+    load_definitions,
+)
+from .request_editor import (
+    RequestText,
+    request_from_json,
+    request_json,
+    request_problems,
+    request_text,
+)
 
 COMMANDS = {"talk": "会話", "kiss": "キス"}
 OUTCOMES = {"success": "成功", "failure": "失敗"}
@@ -530,10 +544,17 @@ class Draft:
 
 
 @dataclass(frozen=True)
-class Applied:
-    """反映済みで未公開の台詞表、または人物（ID）。applied_at は最後に反映した日時（ISO 8601）。"""
+class RequestKey:
+    """反映済みの記録で依頼を人物と区別するための依頼ID。"""
 
-    key: TableKey | str
+    id: str
+
+
+@dataclass(frozen=True)
+class Applied:
+    """反映済みで未公開の台詞表、人物（ID）、または依頼。applied_at は最後に反映した日時（ISO 8601）。"""
+
+    key: TableKey | str | RequestKey
     applied_at: str
 
 
@@ -544,6 +565,15 @@ class CharacterDraft:
     character: CharacterText
     version: int
     original: CharacterText | None
+
+
+@dataclass(frozen=True)
+class RequestDraft:
+    """書きかけの依頼。original は作成時の元の依頼で、新しい依頼なら None。"""
+
+    request: RequestText
+    version: int
+    original: RequestText | None
 
 
 class BadId(ValueError):
@@ -572,6 +602,7 @@ class DraftStore:
         self.root = draft_dir / f"{resolved.name}-{digest}"
         self.directory = self.root / "dialogue"
         self._characters = self.root / "characters"
+        self._requests = self.root / "requests"
         # 版の照合から置き換えまでを、同時に届いた保存と混ぜない
         self._lock = Lock()
 
@@ -635,14 +666,18 @@ class DraftStore:
         when: datetime,
         characters: Mapping[str, int] | None = None,
         before_characters: Mapping[str, CharacterText | None] | None = None,
+        requests: Mapping[str, int] | None = None,
+        before_requests: Mapping[str, RequestText | None] | None = None,
     ) -> None:
-        """反映した台詞表と人物を反映済み（未公開）として記録し、その下書きを取り除く。
+        """反映した台詞表・人物・依頼を反映済み（未公開）として記録し、その下書きを取り除く。
 
-        記録には反映前後の内容を残す（新しい人物とその台詞表の反映前は None）。下書きは
+        記録には反映前後の内容を残す（新しい人物・依頼とその台詞表の反映前は None）。下書きは
         反映した版のままなら取り除き、反映の後に別の端末で保存された新しい版は残す。
         """
         characters = characters or {}
         before_characters = before_characters or {}
+        requests = requests or {}
+        before_requests = before_requests or {}
         at = when.isoformat(timespec="seconds")
         with self._lock:
             by_character: dict[str, dict[str, int]] = {}
@@ -650,6 +685,7 @@ class DraftStore:
                 by_character.setdefault(key.character, {})[key.path] = version
             rows = {character: self._read(character) for character in by_character}
             people = {c: self.get_character(c) for c in characters}
+            found = {r: self.get_request(r) for r in requests}
             records = self._read_applied()
             for character in characters:
                 draft = people[character]
@@ -661,6 +697,20 @@ class DraftStore:
                         "applied_at": at,
                         "before": None if old is None else character_json(old),
                         "after": character_json(draft.character),
+                    }
+                )
+            for request_id in requests:
+                request_draft = found[request_id]
+                assert request_draft is not None
+                old_request = before_requests.get(request_id)
+                records.append(
+                    {
+                        "request": request_id,
+                        "applied_at": at,
+                        "before": None
+                        if old_request is None
+                        else request_json(old_request),
+                        "after": request_json(request_draft.request),
                     }
                 )
             for key in versions:
@@ -688,6 +738,10 @@ class DraftStore:
                 draft = people[character]
                 if draft is not None and draft.version == version:
                     (self._characters / f"{character}.json").unlink()
+            for request_id, version in requests.items():
+                request_draft = found[request_id]
+                if request_draft is not None and request_draft.version == version:
+                    (self._requests / f"{request_id}.json").unlink()
 
     def _read_applied(self) -> list[dict[str, Any]]:
         if not self._applied_path.is_file():
@@ -695,14 +749,16 @@ class DraftStore:
         return json.loads(self._applied_path.read_text(encoding="utf-8"))
 
     def applied(self) -> list[Applied]:
-        """反映済み（未公開）の人物と台詞表を、最後に反映した日時の新しい順に返す。"""
-        latest: dict[TableKey | str, str] = {}
+        """反映済み（未公開）の人物・台詞表・依頼を、最後に反映した日時の新しい順に返す。"""
+        latest: dict[TableKey | str | RequestKey, str] = {}
         for record in self._read_applied():
-            key = (
-                TableKey(*record["table"].split("/"))
-                if "table" in record
-                else record["character"]
-            )
+            key: TableKey | str | RequestKey
+            if "table" in record:
+                key = TableKey(*record["table"].split("/"))
+            elif "request" in record:
+                key = RequestKey(record["request"])
+            else:
+                key = record["character"]
             latest[key] = record["applied_at"]
         return sorted(
             (Applied(key, at) for key, at in latest.items()),
@@ -761,6 +817,61 @@ class DraftStore:
                     "original": None
                     if draft.original is None
                     else character_json(draft.original),
+                },
+            )
+            return draft
+
+    def get_request(self, request_id: str) -> RequestDraft | None:
+        if not ID_PATTERN.fullmatch(request_id):
+            return None
+        path = self._requests / f"{request_id}.json"
+        if not path.is_file():
+            return None
+        return _request_draft(json.loads(path.read_text(encoding="utf-8")))
+
+    def request_drafts(self) -> dict[str, RequestDraft]:
+        """依頼の下書きをIDごとに返す。"""
+        if not self._requests.is_dir():
+            return {}
+        return {
+            path.stem: _request_draft(json.loads(path.read_text(encoding="utf-8")))
+            for path in sorted(self._requests.glob("*.json"))
+        }
+
+    def save_request(
+        self,
+        request_id: str,
+        text: RequestText,
+        version: int,
+        original: RequestText | None,
+        *,
+        taken: set[str] | None = None,
+    ) -> RequestDraft:
+        """開いた時点の版 version が最新なら依頼の下書きを保存する。
+
+        新しい依頼では taken に登録済みのIDを渡し、IDの形式と、登録済み・下書きの
+        IDとの重複を確かめる（使えなければ BadId）。古い版なら StaleDraft を送出する。
+        """
+        with self._lock:
+            if taken is not None:
+                problem = id_problem(request_id, taken | set(self.request_drafts()))
+                if problem is not None:
+                    raise BadId(problem)
+            current = self.get_request(request_id)
+            if version != (current.version if current else 0):
+                raise StaleDraft(None)
+            draft = RequestDraft(
+                text, version + 1, current.original if current else original
+            )
+            self._requests.mkdir(parents=True, exist_ok=True)
+            write_json(
+                self._requests / f"{request_id}.json",
+                {
+                    "request": request_json(draft.request),
+                    "version": draft.version,
+                    "original": None
+                    if draft.original is None
+                    else request_json(draft.original),
                 },
             )
             return draft
@@ -882,10 +993,13 @@ def apply_drafts(
     drafts: DraftStore,
     selected: Mapping[TableKey, int],
     characters: Mapping[str, int] | None = None,
+    requests: Mapping[str, int] | None = None,
 ) -> Definitions:
-    """選んだ人物と台詞表の下書きをコンテンツに書き、読み直した定義を返す。下書きは消さない。
+    """選んだ人物・台詞表・依頼の下書きをコンテンツに書き、読み直した定義を返す。下書きは消さない。
 
-    selected は選んだ台詞表、characters は選んだ人物と、反映画面を開いた時点の下書きの版。
+    selected は選んだ台詞表、characters は選んだ人物、requests は選んだ依頼と、それぞれ
+    反映画面を開いた時点の下書きの版。依頼は反映後の依頼全体で参照切れと前提の循環を
+    確かめ、対象人物は登録済みか一緒に選んだ新しい人物に限る。
     1件でも反映できない下書きがあれば何も書かずに ApplyRefused を送出する。コンテンツの
     人物や台詞表が下書きを書き始めたときから変わっていれば反映できない。新しい人物は
     必要な台詞表（REQUIRED_TABLES）を一緒に選んだときだけ反映でき、未登録の人物の
@@ -968,6 +1082,11 @@ def apply_drafts(
             dialogue.setdefault(key.command, {})[key.outcome] = content_table(
                 found[key].table
             )
+    reasons.extend(
+        _request_reasons(
+            content_dir, definitions, drafts, requests or {}, new, files, data
+        )
+    )
     if reasons:
         raise ApplyRefused(*reasons)
     written: list[Path] = []
@@ -986,6 +1105,103 @@ def apply_drafts(
             else:
                 _restore(path, raw)
         raise
+
+
+def _request_reasons(
+    content_dir: Path,
+    definitions: Definitions,
+    drafts: DraftStore,
+    requests: Mapping[str, int],
+    new_characters: set[str],
+    files: dict[Path, bytes | None],
+    data: dict[Path, Any],
+) -> list[str]:
+    """選んだ依頼を反映できない理由。反映できる依頼は data の requests.json に入れる。"""
+    if not requests:
+        return []
+    path = content_dir / "requests.json"
+    raw = files[path] = path.read_bytes()
+    current: dict[str, Any] = json.loads(raw)
+    found = drafts.request_drafts()
+    people = drafts.character_drafts()
+    graph: dict[str, str | None] = {
+        k: row.get("prerequisite") for k, row in current.items()
+    }
+    for request_id in requests:
+        draft = found.get(request_id)
+        if draft is not None:
+            graph[request_id] = draft.request.prerequisite or None
+    characters = {*definitions.characters, *new_characters}
+    reasons: list[str] = []
+    result = dict(current)
+    for request_id, version in requests.items():
+        draft = found.get(request_id)
+        title = draft.request.title.strip() if draft else ""
+        label = f"依頼：{title or request_id}"
+        if draft is None:
+            reasons.append(f"{label}：下書きがありません")
+            continue
+        if draft.version != version:
+            reasons.append(
+                f"{label}：開いた後に下書きが保存されています。もう一度確認してください"
+            )
+            continue
+        registered = request_id in definitions.requests
+        if not registered and request_id in current:
+            reasons.append(f"{label}：ID {request_id} はすでに登録されています")
+            continue
+        if draft.original != _file_request(request_id, current.get(request_id)):
+            reasons.append(
+                f"{label}：元の依頼が変わっています。下書きを開いて確認してください"
+            )
+            continue
+        text = draft.request
+        others = {k: v for k, v in graph.items() if k != request_id}
+        for field, reason in request_problems(request_id, text, characters, others):
+            if field == "character" and text.character in people:
+                reason = f"対象人物 {text.character} が登録されていません。人物も選んでください"
+            reasons.append(f"{label}：{problem_text(field, reason)}")
+        result[request_id] = content_request(text, current.get(request_id))
+    data[path] = result
+    return reasons
+
+
+def problem_text(field: str, reason: str) -> str:
+    """依頼の理由を、目標なら「目標2：」を付けて項目が分かる表示にする。"""
+    if field.startswith("goal-"):
+        return f"目標{field.removeprefix('goal-')}：{reason}"
+    return reason
+
+
+def content_request(
+    text: RequestText, current: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """完成した依頼を requests.json の形式にする。今の項目の無関係なキーは残す。"""
+    return dict(current or {}) | {
+        "title": text.title,
+        "description": text.description,
+        "character_id": text.character,
+        "days": int(text.days),
+        "goals": [
+            {"stat": g.stat, "target": int(g.target), "reward": int(g.reward)}
+            for g in text.goals
+        ],
+        "bonus": int(text.bonus),
+        "prerequisite": text.prerequisite or None,
+    }
+
+
+def _file_request(request_id: str, data: object) -> RequestText | None:
+    """requests.json の1件を入力欄の値にする。なければ None、読めなければ空の値。"""
+    if data is None:
+        return None
+    try:
+        assert isinstance(data, dict)
+        row = dict(data)
+        goals = tuple(Goal(**goal) for goal in row.pop("goals"))
+        return request_text(Request(id=request_id, goals=goals, **row))
+    except AssertionError, KeyError, TypeError:
+        return RequestText()
 
 
 def _registered_name(definitions: Definitions, character: str) -> str:
@@ -1108,4 +1324,13 @@ def _character_draft(row: dict[str, Any]) -> CharacterDraft:
         character_from_json(row["character"]),
         row["version"],
         None if original is None else character_from_json(original),
+    )
+
+
+def _request_draft(row: dict[str, Any]) -> RequestDraft:
+    original = row["original"]
+    return RequestDraft(
+        request_from_json(row["request"]),
+        row["version"],
+        None if original is None else request_from_json(original),
     )

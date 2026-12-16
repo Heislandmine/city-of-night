@@ -316,3 +316,62 @@ def test_スマホで新しい人物と必要な台詞を書いてまとめて�
             assert problems == []
         finally:
             context.close()
+
+
+@pytest.mark.parametrize("viewport", PHONES)
+def test_スマホで新しい依頼を書いて保存すると再読み込み後も残り反映すると反映済みに並ぶ(
+    browser: Browser, tmp_path: Path, viewport
+):
+    size = VIEWPORTS[viewport]
+    content = Path(shutil.copytree(SAMPLE, tmp_path / "content"))
+    with _serve(tmp_path, "--content-dir", str(content)) as url:
+        context = _new_context(browser, viewport)
+        page = context.new_page()
+        problems = _watch(page)
+        try:
+            page.goto(f"{url}/title")
+            _press(page.get_by_role("link", name="依頼の編集"), True)
+            _press(page.get_by_role("link", name="新しい依頼"), True)
+            values = {
+                "ID": "akari4",
+                "タイトル": "夜の朗読会",
+                "説明": "閉店後の書店でアカリと朗読会を開く。",
+                "契約期間": "3",
+                "目標1の目標値": "10",
+                "目標1の報酬": "100",
+            }
+            for label, value in values.items():
+                page.get_by_label(label).fill(value)
+            page.get_by_label("対象人物").select_option(label="アカリ")
+            _press(page.get_by_role("button", name="目標を追加"), True)
+            page.get_by_label("目標2の判定項目").select_option(label="Mアビリティ")
+            page.get_by_label("目標2の目標値").fill("0")
+            page.get_by_label("目標2の報酬").fill("50")
+            _press(page.get_by_role("button", name="プレビュー"), True)
+            expect(page.get_by_role("region", name="プレビュー")).to_contain_text(
+                "Mアビリティ Lv0以上 50 G"
+            )
+            _assert_fits(page, size["width"])
+            _press(page.get_by_role("button", name="下書き保存"), True)
+            expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+            page.reload()
+            expect(page.get_by_label("タイトル")).to_have_value("夜の朗読会")
+            expect(page.get_by_label("目標2の報酬")).to_have_value("50")
+
+            page.goto(f"{url}/title")
+            _press(page.get_by_role("link", name="ゲームに反映"), True)
+            _press(page.get_by_role("checkbox", name="依頼：夜の朗読会"), True)
+            _assert_fits(page, size["width"])
+            _press(page.get_by_role("button", name="選んだ下書きを反映"), True)
+            expect(page.get_by_role("status")).to_contain_text("反映しました")
+            applied = page.get_by_role("region", name="反映済み（未公開）")
+            expect(applied).to_contain_text("依頼：夜の朗読会")
+            requests = json.loads((content / "requests.json").read_text("utf-8"))
+            assert requests["akari4"]["goals"][1] == {
+                "stat": "M",
+                "target": 0,
+                "reward": 50,
+            }
+            assert problems == []
+        finally:
+            context.close()
