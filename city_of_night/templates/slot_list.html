@@ -5,13 +5,13 @@
 {% for slot, summary in slots.items() %}
 {% set label = "自動" if slot == "auto" else "枠" ~ slot %}
 <li>
-<span>{{ label }} {% if summary %}{{ summary.day }}日目 所持金 {{ summary.money }}{% else %}空き{% endif %}</span>
+<span>{{ label }} {% if summary and not summary.readable %}読み込めません{% elif summary %}{{ summary.day }}日目 所持金 {{ summary.money }}{% else %}空き{% endif %}</span>
 {% if saving and slot != "auto" %}
 <form hx-post="{{ root }}/save/{{ slot }}" hx-target="#slot-list" hx-swap="outerHTML"{% if summary %} data-confirm="{{ label }}に上書き保存しますか？"{% endif %}>
 <button type="submit">保存</button>
 </form>
 {% endif %}
-{% if summary %}
+{% if summary and summary.readable %}
 <form method="post" action="{{ root }}/load/{{ slot }}"{% if saving or playing %} data-confirm="進行中のゲームを破棄して{{ label }}をロードしますか？"{% endif %}>
 <button type="submit">ロード</button>
 </form>

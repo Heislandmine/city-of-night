@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
@@ -226,3 +227,58 @@ def test_進行を保存しても同じ場所の旧ファイルは変わらな�
     g.next_day()
     game.load_game(tmp_path, 1, definitions=sample())
     assert old.read_bytes() == b'{"name": "old"}'
+
+
+def _rewrite_auto(save_dir: Path, change) -> None:
+    path = save_dir / "auto.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    change(data)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def _settled_akari(tmp_path: Path) -> None:
+    """アカリの依頼1を精算し、レイの依頼1を受注した自動枠を作る。"""
+    g = game.new_game(sample(), tmp_path)
+    g.accept_request("akari1")
+    g.settle()
+    g.accept_request("rei1")
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda d: d.update(active="gone1"), "依頼 gone1 がありません"),
+        (
+            lambda d: d["finished"].update(gone2={"achieved": [], "payment": 0}),
+            "依頼 gone2 がありません",
+        ),
+        (
+            lambda d: d["people"].update(nobody=d["people"]["akari"]),
+            "人物 nobody がいません",
+        ),
+        (lambda d: d.pop("money"), "保存データの形式が正しくありません"),
+        (
+            lambda d: d["people"]["akari"].update(experience=3),
+            "保存データの形式が正しくありません",
+        ),
+    ],
+)
+def test_今の定義と合わないか形式の違う保存データは理由とともに読み込めない(
+    tmp_path: Path, change, reason
+):
+    _settled_akari(tmp_path)
+    _rewrite_auto(tmp_path, change)
+
+    with pytest.raises(game.SaveIncompatible) as error:
+        game.load_game(tmp_path, definitions=sample())
+
+    assert error.value.reason == reason
+
+
+def test_JSONとして読めない保存データは読み込めない(tmp_path: Path):
+    (tmp_path / "slot3.json").write_text("{壊れている", encoding="utf-8")
+
+    with pytest.raises(game.SaveIncompatible) as error:
+        game.load_game(tmp_path, 3, definitions=sample())
+
+    assert error.value.reason == "保存データを読めません"
