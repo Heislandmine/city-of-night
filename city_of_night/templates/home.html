@@ -21,6 +21,7 @@
 {% if not game.prototype_finished %}{% set offers = game.available_requests() %}{% include "requests.html" %}{% endif %}
 {% with saving = true %}{% include "slots.html" %}{% endwith %}
 <a href="{{ root }}/editor/dialogue">台詞の編集</a>
+<a href="{{ root }}/editor/characters">人物の編集</a>
 <a href="{{ root }}/editor/apply">ゲームに反映</a>
 <a href="{{ root }}/title">タイトルへ</a>
 {% with menu = true %}{% include "settings.html" %}{% endwith %}
