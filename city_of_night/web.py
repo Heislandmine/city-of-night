@@ -2,14 +2,29 @@ import mimetypes
 import random
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .commands import FINISH, command_menu, find_item
+from .editor import (
+    SELECT_FILTERS,
+    VALUE_FILTERS,
+    VALUE_LABELS,
+    Draft,
+    DraftStore,
+    Line,
+    LineKey,
+    StaleDraft,
+    filter_choices,
+    find_line,
+    find_lines,
+)
 from .formatting import LogTurn, number, play_logged, result_rows, signed
 from .game import (
     Game,
@@ -45,12 +60,15 @@ def create_app(
     root_path: str = "",
     *,
     choose_line: Callable[[Sequence[str]], str] = random.choice,
+    draft_dir: Path | None = None,
 ) -> FastAPI:
     """content_dir のキャラクター・依頼・台詞で遊ぶWeb版を作る。
 
     choose_line は口上の候補から1件選ぶ。テストでは抽選結果を制御できる。
+    台詞の下書きは draft_dir（省略時は save_dir/drafts）にコンテンツごとに分けて保存する。
     """
     definitions = load_definitions(content_dir)
+    drafts = DraftStore(draft_dir or save_dir / "drafts", content_dir)
     # Windowsのレジストリに左右されず、RFC 9239の種類で配信する
     mimetypes.add_type("text/javascript", ".js")
     app = FastAPI()
@@ -258,6 +276,140 @@ def create_app(
             },
         )
 
+    @app.get("/editor/dialogue", response_class=HTMLResponse)
+    def dialogue_list(request: Request) -> HTMLResponse:
+        names = (*SELECT_FILTERS, *VALUE_FILTERS)
+        query = {name: request.query_params.get(name, "") for name in names}
+        return templates.TemplateResponse(
+            request,
+            "editor_list.html",
+            {
+                "lines": find_lines(definitions, query),
+                "choices": filter_choices(definitions),
+                "value_labels": VALUE_LABELS,
+                "query": query,
+                "drafted": drafts.keys(definitions.dialogues),
+            },
+        )
+
+    def line_or_404(key: LineKey) -> Line:
+        line = find_line(definitions, key)
+        if line is None:
+            raise HTTPException(404, "台詞がありません")
+        return line
+
+    def line_page(
+        request: Request,
+        line: Line,
+        *,
+        text: str,
+        version: int,
+        message: str | None = None,
+        saved: bool = False,
+        latest: Draft | None = None,
+        draft_original: str | None = None,
+        status: int = 200,
+    ) -> HTMLResponse:
+        """台詞の編集画面。HTMXの送信には入力欄の部分だけを返す。"""
+        name = (
+            "editor_form.html"
+            if "HX-Request" in request.headers
+            else "editor_line.html"
+        )
+        return templates.TemplateResponse(
+            request,
+            name,
+            {
+                "line": line,
+                "text": text,
+                "version": version,
+                "message": message,
+                "saved": saved,
+                "latest": latest,
+                "draft_original": draft_original,
+            },
+            status_code=status,
+        )
+
+    @app.get(
+        "/editor/dialogue/{character}/{command}/{outcome}/{rule}/{candidate}",
+        response_class=HTMLResponse,
+    )
+    def edit_line(
+        request: Request,
+        character: str,
+        command: str,
+        outcome: str,
+        rule: str,
+        candidate: str,
+    ) -> HTMLResponse:
+        line = line_or_404(LineKey(character, command, outcome, rule, candidate))
+        draft = drafts.get(line.key)
+        saved = request.query_params.get("saved") == "1"
+        return line_page(
+            request,
+            line,
+            text=draft.text if draft else line.text,
+            version=draft.version if draft else 0,
+            saved=saved and draft is not None,
+            draft_original=draft.original if draft else None,
+        )
+
+    @app.post(
+        "/editor/dialogue/{character}/{command}/{outcome}/{rule}/{candidate}",
+        response_model=None,
+    )
+    async def save_line(
+        request: Request,
+        character: str,
+        command: str,
+        outcome: str,
+        rule: str,
+        candidate: str,
+    ) -> Response:
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは保存できません")
+        line = line_or_404(LineKey(character, command, outcome, rule, candidate))
+        form = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
+        text = form.get("text", [""])[0]
+        try:
+            version = int(form.get("version", [""])[0])
+        except ValueError:
+            raise HTTPException(400, "版番号がありません") from None
+        try:
+            draft = await run_in_threadpool(
+                drafts.save, line.key, text, version, line.text
+            )
+        except StaleDraft as error:
+            message = "保存できません：別の端末で先に保存されています。最新の下書きを確認してください"
+            latest = error.latest
+            return line_page(
+                request,
+                line,
+                text=text,
+                version=latest.version if latest else 0,
+                message=message,
+                latest=latest,
+                status=409,
+            )
+        except OSError:
+            message = (
+                "保存できません：下書きを書き込めませんでした。もう一度保存してください"
+            )
+            return line_page(
+                request, line, text=text, version=version, message=message, status=503
+            )
+        if "HX-Request" not in request.headers:
+            url = f"{root_path}/editor/dialogue/{line.key.path}?saved=1"
+            return RedirectResponse(url, status_code=303)
+        return line_page(
+            request,
+            line,
+            text=draft.text,
+            version=draft.version,
+            saved=True,
+        )
+
     @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:
         return title_page(request)
@@ -315,6 +467,22 @@ def create_app(
         )
 
     return app
+
+
+def _same_site(request: Request) -> bool:
+    """この画面から送られた要求かを、ブラウザが付ける送信元の情報で判定する。
+
+    Sec-Fetch-Site があれば same-origin だけを受け付ける。なければ Origin のホスト名と
+    ポートを Host と比べる。中継でHTTPSを終端するため、方式（https/http）は比べない。
+    どちらもない要求（ブラウザ以外）は受け付ける。
+    """
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site == "same-origin"
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    return urlsplit(origin).netloc == request.headers.get("host")
 
 
 def _unlocked(before: list[Offer], game: Game) -> list[Offer]:

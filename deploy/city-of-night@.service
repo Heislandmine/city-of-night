@@ -8,7 +8,7 @@ After=network.target
 Type=simple
 User=%i
 WorkingDirectory=/home/%i/city-of-night
-ExecStart=/home/%i/.local/bin/uv run --no-sync python -m city_of_night --web --host 127.0.0.1 --port 8000 --save-dir /home/%i/.local/share/city-of-night/saves --root-path /city-of-night --content-dir content
+ExecStart=/home/%i/.local/bin/uv run --no-sync python -m city_of_night --web --host 127.0.0.1 --port 8000 --save-dir /home/%i/.local/share/city-of-night/saves --draft-dir /home/%i/.local/share/city-of-night/drafts --root-path /city-of-night --content-dir content
 Restart=on-failure
 RestartSec=5
 

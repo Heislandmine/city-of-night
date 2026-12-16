@@ -7,6 +7,7 @@
 | コード | `~/city-of-night`（`git clone` したもの） |
 | コンテンツ | `~/city-of-night/content`（`--content-dir content` で指定。[設計判断](./adr/0007-content-dirs.md)） |
 | セーブデータ | `~/.local/share/city-of-night/saves`（`auto.json` と `slot1.json`〜`slot10.json`） |
+| 台詞の下書き | `~/.local/share/city-of-night/drafts`（`--draft-dir` で指定。コンテンツごとに分けて保存する。[設計判断](./adr/0008-dialogue-drafts.md)） |
 | サービス | `city-of-night@<ユーザー名>.service`（ログインユーザーで実行） |
 | 接続先 | `https://<Piのマシン名>.<tailnet名>.ts.net/city-of-night/` |
 
@@ -65,7 +66,7 @@ curl --fail http://127.0.0.1:8000/city-of-night/
 
 [`deploy/update.sh`](../deploy/update.sh) は、未確定の成果が失われることを表示して確認を求める。`y` で承認すると、`main` の最新コードの取得（fast-forwardのみ）、依存関係の同期、サービスの再起動、`http://127.0.0.1:8000/` の応答確認を順に行う。途中で失敗したらその時点で止まる。30秒以内に応答がなければ、直近のログを表示して終了コード1で終わる。`sudo` のパスワードを求められることがある。
 
-本番コンテンツ（`content/`）はコードと同じリポジトリで管理するため、更新で最新の内容に入れ替わる。セーブデータはコードの外にあるため、更新しても残る。再起動後は自動枠から再開する。バックアップは試作段階では導入しない。
+本番コンテンツ（`content/`）はコードと同じリポジトリで管理するため、更新で最新の内容に入れ替わる。セーブデータと台詞の下書きはコードの外にあるため、更新しても残る。サービスのユニットファイルに `--draft-dir` を追加したため、この版への更新時は[ユニットファイルを再度コピー](#サービスの登録)して `daemon-reload` と `restart` を実行する。再起動後は自動枠から再開する。バックアップは試作段階では導入しない。
 
 ## Piでの確認項目
 

@@ -225,7 +225,7 @@ def _menus(footer: str) -> list[str]:
     return re.findall(r'<details name="home-menu"[^>]*>', footer)
 
 
-def test_拠点の本文に状態と日々の操作を残しフッターに4項目の入口を閉じてまとめる(
+def test_拠点の本文に状態と日々の操作を残しフッターに5項目の入口を閉じてまとめる(
     tmp_path: Path,
 ):
     client = TestClient(create_app(tmp_path, SAMPLE))
@@ -238,13 +238,19 @@ def test_拠点の本文に状態と日々の操作を残しフッターに4項�
     assert 'id="contract"' in body
     assert 'action="/session/start"' in body
     assert 'action="/next-day"' in body
-    for section in ['id="requests"', 'id="slots"', 'id="settings"', 'href="/title"']:
+    for section in [
+        'id="requests"',
+        'id="slots"',
+        'id="settings"',
+        'href="/title"',
+        'href="/editor/dialogue"',
+    ]:
         assert section not in body
     assert [
         entry
         for entry in _menu_entries(footer)
-        if entry in {"依頼一覧", "保存とロード", "タイトルへ", "設定"}
-    ] == ["依頼一覧", "保存とロード", "タイトルへ", "設定"]
+        if entry in {"依頼一覧", "保存とロード", "台詞の編集", "タイトルへ", "設定"}
+    ] == ["依頼一覧", "保存とロード", "台詞の編集", "タイトルへ", "設定"]
     assert 'href="/title"' in footer
     menus = _menus(footer)
     assert len(menus) == 3
@@ -261,7 +267,7 @@ def test_試作終了後の拠点のフッターには依頼一覧の入口を�
     _, footer = _split_footer(TestClient(create_app(tmp_path, SAMPLE)).get("/").text)
 
     assert "依頼一覧" not in _menu_entries(footer)
-    assert _menu_entries(footer) == ["保存とロード", "タイトルへ", "設定"]
+    assert _menu_entries(footer) == ["保存とロード", "台詞の編集", "タイトルへ", "設定"]
 
 
 def test_拠点で保存すると開いた保存枠の中身だけを結果に差し替える(tmp_path: Path):

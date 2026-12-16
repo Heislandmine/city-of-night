@@ -288,3 +288,34 @@ document.addEventListener("click", (event) => {
 document.addEventListener("htmx:afterSwap", applySettings);
 
 applySettings();
+
+// 台詞の下書き保存。通信できない場合や予期しない応答では、入力を残したまま
+// 保存できなかったことを示す。成功の表示はサーバーの応答で差し替えたときだけ出る。
+function showSaveError(form, text) {
+  const box = form.querySelector(".client-error");
+  if (!box) return;
+  for (const message of form.querySelectorAll(".message:not(.client-error)")) message.remove();
+  box.textContent = text;
+  box.hidden = false;
+}
+
+document.addEventListener("htmx:beforeRequest", (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || form.id !== "line-editor") return;
+  const box = form.querySelector(".client-error");
+  if (box) box.hidden = true;
+});
+
+document.addEventListener("htmx:sendError", (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || form.id !== "line-editor") return;
+  showSaveError(form, "保存できません：通信できませんでした。入力は残っています。接続を確かめてもう一度保存してください");
+});
+
+document.addEventListener("htmx:responseError", (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || form.id !== "line-editor") return;
+  const status = event.detail.xhr.status;
+  const reason = status === 403 ? "この画面以外からは保存できません" : `サーバーが応答できませんでした（${status}）`;
+  showSaveError(form, `保存できません：${reason}。入力は残っています。もう一度保存してください`);
+});
