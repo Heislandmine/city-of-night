@@ -174,6 +174,24 @@ def _slot(page: Page, label: str) -> Locator:
     return page.get_by_role("listitem").filter(has_text=re.compile(rf"^\s*{label}\s"))
 
 
+def _menu(page: Page, name: str) -> Locator:
+    """拠点のフッターにある入口の見出し。"""
+    return page.locator("#home-menu > details > summary").filter(
+        has_text=re.compile(rf"^{name}$")
+    )
+
+
+def _expand(summary: Locator, touch: bool) -> None:
+    """折りたたみが閉じていれば見出しを押して開く。"""
+    if not summary.evaluate("element => element.parentElement.open"):
+        _press(summary, touch)
+
+
+def _open_slots(page: Page, touch: bool) -> None:
+    """拠点の保存とロード、またはタイトルのロード一覧を開く。"""
+    _expand(page.locator("#slots > summary"), touch)
+
+
 @pytest.mark.parametrize("viewport", VIEWPORTS)
 def test_保存した進行を別のブラウザで再読込しタイトルからロードできる(
     browser: Browser, fresh_url: str, viewport
@@ -198,6 +216,7 @@ def test_保存した進行を別のブラウザで再読込しタイトルか�
         expect(page.get_by_text("本日のセッション 未実施")).to_be_visible()
         _assert_fits(page, size["width"])
 
+        _open_slots(page, touch)
         slot1 = _slot(page, "枠1")
         _press(slot1.get_by_role("button", name="保存"), touch)
         expect(page.get_by_role("status")).to_have_text("枠1に保存しました")
@@ -220,6 +239,7 @@ def test_保存した進行を別のブラウザで再読込しタイトルか�
         problems += _watch(other)
         other.goto(fresh_url)
         expect(other.get_by_text("1日目", exact=True)).to_be_visible()
+        _open_slots(other, touch)
         expect(_slot(other, "枠1")).to_contain_text("枠1 1日目 所持金 0")
         other.reload()
         expect(other.get_by_text("1日目", exact=True)).to_be_visible()
@@ -230,6 +250,7 @@ def test_保存した進行を別のブラウザで再読込しタイトルか�
         ).to_be_visible()
         _assert_fits(other, size["width"])
         other.once("dialog", lambda dialog: dialog.accept())
+        _open_slots(other, touch)
         _press(_slot(other, "枠1").get_by_role("button", name="ロード"), touch)
         expect(other.get_by_text("1日目", exact=True)).to_be_visible()
         assert other.url == f"{fresh_url}/"
@@ -252,6 +273,7 @@ def test_拠点で依頼の詳細を開いて受注し育成目標を確認で�
         page.goto(fresh_url)
         _press(page.get_by_role("button", name="新規開始"), touch)
 
+        _expand(_menu(page, "依頼一覧"), touch)
         requests = page.locator("#requests")
         offer = requests.get_by_role("listitem").filter(has_text="夜景の下見")
         expect(offer.get_by_text("レイ 28歳 写真家")).to_be_hidden()
@@ -272,9 +294,77 @@ def test_拠点で依頼の詳細を開いて受注し育成目標を確認で�
         context.close()
 
 
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_拠点のフッターは入口だけを見せ1項目ずつ開閉できる(
+    browser: Browser, fresh_url: str, viewport
+):
+    size = VIEWPORTS[viewport]
+    touch = size["touch"]
+    context = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        page.goto(fresh_url)
+        _press(page.get_by_role("button", name="新規開始"), touch)
+
+        offer = page.get_by_text("夜景の下見", exact=True)
+        slot1 = _slot(page, "枠1")
+        font_size = page.get_by_label("文字サイズ")
+        for name in ["依頼一覧", "保存とロード", "設定"]:
+            expect(_menu(page, name)).to_be_visible()
+        expect(page.get_by_role("link", name="タイトルへ")).to_be_visible()
+        expect(page.get_by_role("button", name="翌日へ")).to_be_visible()
+        for content in [offer, slot1, font_size]:
+            expect(content).to_be_hidden()
+        _assert_fits(page, size["width"])
+
+        _press(_menu(page, "依頼一覧"), touch)
+        expect(offer).to_be_visible()
+        _press(_menu(page, "保存とロード"), touch)
+        expect(slot1).to_be_visible()
+        expect(offer).to_be_hidden()
+        _press(_menu(page, "設定"), touch)
+        expect(font_size).to_be_visible()
+        expect(slot1).to_be_hidden()
+        expect(page.get_by_role("button", name="翌日へ")).to_be_visible()
+        _assert_fits(page, size["width"])
+        _press(_menu(page, "設定"), touch)
+        expect(font_size).to_be_hidden()
+        assert problems == []
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_タイトル画面のロード一覧は見出しだけを見せ開閉できる(
+    browser: Browser, fresh_url: str, viewport
+):
+    size = VIEWPORTS[viewport]
+    touch = size["touch"]
+    context = _new_context(browser, viewport)
+    try:
+        page = context.new_page()
+        problems = _watch(page)
+        page.goto(f"{fresh_url}/title")
+
+        heading = page.locator("#slots > summary")
+        auto = _slot(page, "自動")
+        expect(heading).to_have_text("ロード")
+        expect(auto).to_be_hidden()
+        _press(heading, touch)
+        expect(auto).to_be_visible()
+        _assert_fits(page, size["width"])
+        _press(heading, touch)
+        expect(auto).to_be_hidden()
+        assert problems == []
+    finally:
+        context.close()
+
+
 def _start_session(page: Page, url: str, touch: bool) -> None:
     page.goto(url)
     _press(page.get_by_role("button", name="新規開始"), touch)
+    _expand(_menu(page, "依頼一覧"), touch)
     offer = (
         page.locator("#requests").get_by_role("listitem").filter(has_text="夜景の下見")
     )
@@ -695,6 +785,7 @@ def test_公開パスを指定すると接頭辞付きのURLだけで新規開�
             expect(page.get_by_role("heading", name="セッション結果")).to_be_visible()
             _press(page.get_by_role("link", name="拠点へ戻る"), False)
             expect(page.get_by_text("本日のセッション 実施済み")).to_be_visible()
+            _open_slots(page, False)
             _press(_slot(page, "枠1").get_by_role("button", name="保存"), False)
             expect(page.get_by_role("status")).to_have_text("枠1に保存しました")
             assert paths
@@ -725,8 +816,13 @@ def test_最大の文字サイズで詳細や設定を開き長いログを残�
         page.get_by_label("文字サイズ").select_option(label="大")
         _assert_fits(page, width)
 
+        _open_slots(page, touch)
+        _assert_fits(page, width)
         _press(page.get_by_role("button", name="新規開始"), touch)
-        _open_settings(page, touch)
+        for name in ["保存とロード", "設定"]:
+            _press(_menu(page, name), touch)
+            _assert_fits(page, width)
+        _press(_menu(page, "依頼一覧"), touch)
         offer = page.locator("#requests").get_by_role("listitem").first
         _press(offer.locator("summary"), touch)
         expect(offer.get_by_role("button", name="受注")).to_be_visible()
@@ -782,6 +878,7 @@ def test_横画面のスマートフォンでもはみ出さずタップでコ�
 
 
 def _accept(page: Page, title: str, touch: bool) -> None:
+    _expand(_menu(page, "依頼一覧"), touch)
     offer = page.locator("#requests").get_by_role("listitem").filter(has_text=title)
     _press(offer.get_by_text(title, exact=True), touch)
     _press(offer.get_by_role("button", name="受注"), touch)
@@ -872,12 +969,17 @@ class _Player:
             locator.tap()
 
     def toggle(self, summary: Locator) -> None:
-        """依頼の詳細を開く。キーボードではSpaceで開閉する。"""
+        """折りたたみを開閉する。キーボードではSpaceで開閉する。"""
         if self.method == "キーボード":
             self._focus(summary)
             self.page.keyboard.press("Space")
         else:
             self.press(summary)
+
+    def expand(self, summary: Locator) -> None:
+        """折りたたみが閉じていれば開く。"""
+        if not summary.evaluate("element => element.parentElement.open"):
+            self.toggle(summary)
 
     def command(self, number: int) -> None:
         if self.method == "キーボード":
@@ -950,6 +1052,7 @@ def test_1種類の入力方法だけで新規開始から試作終了まで通�
             expect(page.get_by_text("1日目", exact=True)).to_be_visible()
 
             # 受注
+            player.toggle(_menu(page, "依頼一覧"))
             offer = (
                 page.locator("#requests")
                 .get_by_role("listitem")
@@ -1030,6 +1133,7 @@ def test_1種類の入力方法だけで新規開始から試作終了まで通�
             expect(page.get_by_text("所持金 300", exact=True)).to_be_visible()
 
             # 手動枠に保存し、タイトルからロードして再開する
+            player.toggle(page.locator("#slots > summary"))
             slot1 = _slot(page, "枠1")
             player.press(slot1.get_by_role("button", name="保存"))
             expect(slot1).to_contain_text("枠1 2日目 所持金 300")
@@ -1037,6 +1141,7 @@ def test_1種類の入力方法だけで新規開始から試作終了まで通�
             expect(
                 page.get_by_role("heading", name="City of Night", level=1)
             ).to_be_visible()
+            player.toggle(page.locator("#slots > summary"))
             player.press(_slot(page, "枠1").get_by_role("button", name="ロード"))
             expect(page.get_by_text("2日目", exact=True)).to_be_visible()
             expect(page.get_by_text("所持金 300", exact=True)).to_be_visible()
@@ -1056,6 +1161,7 @@ def test_1種類の入力方法だけで新規開始から試作終了まで通�
                 "音合わせ": "未達成",
             }
             for title, outcome in results.items():
+                player.expand(_menu(page, "依頼一覧"))
                 offer = (
                     page.locator("#requests")
                     .get_by_role("listitem")
@@ -1077,6 +1183,7 @@ def test_1種類の入力方法だけで新規開始から試作終了まで通�
             player.press(page.get_by_role("link", name="拠点へ戻る"))
             expect(page.locator("#prototype-end")).to_contain_text("試作終了")
             expect(page.get_by_role("button", name="翌日へ")).to_have_count(0)
+            expect(_menu(page, "依頼一覧")).to_have_count(0)
             expect(page.locator("#requests")).to_have_count(0)
             expect(page.get_by_text("所持金 500", exact=True)).to_be_visible()
             _assert_fits(page, width)

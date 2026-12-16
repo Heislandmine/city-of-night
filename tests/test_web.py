@@ -207,6 +207,100 @@ def test_拠点からタイトルに移動できる(tmp_path: Path):
     assert 'href="/title"' in client.get("/").text
 
 
+def _split_footer(html: str) -> tuple[str, str]:
+    """拠点のHTMLを、フッターより前の本文とフッターに分ける。"""
+    match = re.search(r'<footer id="home-menu".*?</footer>', html, re.DOTALL)
+    assert match is not None, "#home-menu がない"
+    return html[: match.start()], match.group()
+
+
+def _menu_entries(footer: str) -> list[str]:
+    """フッターの入口（折りたたみの見出しとリンク）を並び順に返す。"""
+    pattern = r"<summary>(.*?)</summary>|<a [^>]*>(.*?)</a>"
+    return [summary or link for summary, link in re.findall(pattern, footer)]
+
+
+def _menus(footer: str) -> list[str]:
+    """フッター直下の折りたたみの開始タグを返す。"""
+    return re.findall(r'<details name="home-menu"[^>]*>', footer)
+
+
+def test_拠点の本文に状態と日々の操作を残しフッターに4項目の入口を閉じてまとめる(
+    tmp_path: Path,
+):
+    client = TestClient(create_app(tmp_path, SAMPLE))
+    client.post("/new")
+
+    body, footer = _split_footer(client.post("/accept/rei1").text)
+
+    for text in ["1日目", "所持金 0", "本日のセッション 未実施"]:
+        assert text in body
+    assert 'id="contract"' in body
+    assert 'action="/session/start"' in body
+    assert 'action="/next-day"' in body
+    for section in ['id="requests"', 'id="slots"', 'id="settings"', 'href="/title"']:
+        assert section not in body
+    assert [
+        entry
+        for entry in _menu_entries(footer)
+        if entry in {"依頼一覧", "保存とロード", "タイトルへ", "設定"}
+    ] == ["依頼一覧", "保存とロード", "タイトルへ", "設定"]
+    assert 'href="/title"' in footer
+    menus = _menus(footer)
+    assert len(menus) == 3
+    assert [menu for menu in menus if " open" in menu] == []
+
+
+def test_試作終了後の拠点のフッターには依頼一覧の入口を出さない(tmp_path: Path):
+    saved = game.new_game(sample(), tmp_path)
+    for request_id in ["akari1", "rei1", "mio1"]:
+        saved.accept_request(request_id)
+        saved.settle()
+    saved.autosave()
+
+    _, footer = _split_footer(TestClient(create_app(tmp_path, SAMPLE)).get("/").text)
+
+    assert "依頼一覧" not in _menu_entries(footer)
+    assert _menu_entries(footer) == ["保存とロード", "タイトルへ", "設定"]
+
+
+def test_拠点で保存すると開いた保存枠の中身だけを結果に差し替える(tmp_path: Path):
+    client = TestClient(create_app(tmp_path, SAMPLE))
+    client.post("/new")
+    page = client.get("/").text
+    target = re.search(r'hx-post="/save/2" hx-target="(#[\w-]+)"', page)
+    assert target is not None
+
+    response = client.post("/save/2", headers={"HX-Request": "true"}).text
+
+    # 折りたたみごと差し替えると開閉状態が失われるため、見出しの内側だけを返す
+    assert re.match(rf'\s*<[a-z]+ id="{target.group(1)[1:]}"', response)
+    assert re.search(
+        rf'<details [^>]*id="slots"[^>]*>\s*<summary>保存とロード</summary>\s*<[a-z]+ id="{target.group(1)[1:]}"',
+        page,
+    )
+    assert "<details" not in response
+    assert "<summary>" not in response
+    assert "枠2に保存しました" in response
+    assert "枠2 1日目 所持金 0" in response
+
+
+def test_タイトル画面の保存枠はロードの見出しの下に閉じてまとめる(tmp_path: Path):
+    client = TestClient(create_app(tmp_path, SAMPLE))
+    client.post("/new")
+    client.post("/save/1")
+
+    title = client.get("/title").text
+
+    match = re.search(
+        r'<details [^>]*id="slots"[^>]*>\s*<summary>(.*?)</summary>', title
+    )
+    assert match is not None
+    assert match.group(1) == "ロード"
+    assert " open" not in match.group()
+    assert "枠1 1日目 所持金 0" in title
+
+
 def test_web版はsave_dirの保存先を使い旧save_jsonを変更しない(
     monkeypatch, tmp_path: Path
 ):
