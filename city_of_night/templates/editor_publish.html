@@ -2,15 +2,25 @@
 {% block main %}
 <main id="screen" class="editor">
 <h1>公開前の確認</h1>
-<p class="editor-hint">ゲームに反映した内容のうち、まだ公開していない差分をまとめて表示します。この画面を開いてもコミットや送信は行いません。</p>
+<p class="editor-hint">ゲームに反映した内容のうち、まだ公開していない差分をまとめて表示します。この画面を開いただけではコミットも送信も行わず、「公開する」を押すとPiからコミットして送信します。</p>
+{% if message %}<section class="message{% if reasons or detail %} problems-box{% endif %}" role="status">
+<p>{{ message }}</p>
+{% if reasons %}<ul class="problems">{% for reason in reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
+{% if detail %}<pre class="publish-detail">{{ detail }}</pre>{% endif %}
+</section>{% endif %}
+{% if unsent %}<section class="message problems-box publish-unsent" aria-label="コミット済み・未送信">
+<p>コミット済み・未送信の公開があります（{{ unsent | length }}件）。編集内容はPiに残っています。通信が戻ったら再送信してください。</p>
+<form method="post" action="{{ root }}/editor/publish/retry"><button type="submit">再送信</button></form>
+</section>{% endif %}
 {% if changes.problems %}<section class="message problems-box" role="alert">
 <p>公開できません</p>
 <ul class="problems">{% for problem in changes.problems %}<li>{{ problem }}</li>{% endfor %}</ul>
 </section>{% endif %}
 {% if changes.files %}
-<form id="publish-form">
+<form id="publish-form" method="post" action="{{ root }}/editor/publish">
 <p class="publish-digest">確認した差分：<code>{{ changes.digest[:12] }}</code></p>
 <input type="hidden" name="digest" value="{{ changes.digest }}">
+{% if not changes.problems %}<button type="submit">公開する</button>{% endif %}
 </form>
 {% for file in changes.files %}<section class="publish-file" aria-label="{{ file.path }}">
 <h2><span class="publish-status">{{ file.status }}</span> {{ file.path }}</h2>

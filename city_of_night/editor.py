@@ -558,6 +558,15 @@ class Applied:
     applied_at: str
 
 
+def _record_file(record: Mapping[str, Any]) -> str:
+    """反映の記録が書いたコンテンツのファイル（コンテンツディレクトリからの相対パス）。"""
+    if "table" in record:
+        return f"dialogue/{record['table'].split('/')[0]}.json"
+    if "request" in record:
+        return "requests.json"
+    return f"characters/{record['character']}.json"
+
+
 @dataclass(frozen=True)
 class CharacterDraft:
     """書きかけの人物。original は作成時の元の人物で、新しい人物なら None。"""
@@ -765,6 +774,49 @@ class DraftStore:
         if not self._files_path.is_file():
             return {}
         return json.loads(self._files_path.read_text(encoding="utf-8"))
+
+    def forget_published(self, unpublished: Iterable[str]) -> None:
+        """公開済みになった反映の記録を消す。unpublished はまだ未公開のファイルの相対パス。
+
+        記録の人物は characters/、台詞表は dialogue/ の人物のファイル、依頼は requests.json に
+        対応させ、そのファイルが未公開でなくなった記録だけを消す。
+        """
+        remaining = set(unpublished)
+        with self._lock:
+            records = [
+                record
+                for record in self._read_applied()
+                if _record_file(record) in remaining
+            ]
+            files = {
+                path: digest
+                for path, digest in self.applied_files().items()
+                if path in remaining
+            }
+            if self._applied_path.is_file():
+                write_json(self._applied_path, records)
+            if self._files_path.is_file():
+                write_json(self._files_path, files)
+
+    @property
+    def _unsent_path(self) -> Path:
+        return self.root / "unsent.json"
+
+    def unsent(self) -> list[str]:
+        """公開でコミットし、まだ送信できていないコミットのIDを古い順に返す。"""
+        if not self._unsent_path.is_file():
+            return []
+        return json.loads(self._unsent_path.read_text(encoding="utf-8"))
+
+    def set_unsent(self, commits: Iterable[str]) -> None:
+        """未送信のコミットの記録を置き換える。空なら記録を消す。"""
+        commits = list(commits)
+        with self._lock:
+            if not commits:
+                self._unsent_path.unlink(missing_ok=True)
+                return
+            self.root.mkdir(parents=True, exist_ok=True)
+            write_json(self._unsent_path, commits)
 
     def _read_applied(self) -> list[dict[str, Any]]:
         if not self._applied_path.is_file():

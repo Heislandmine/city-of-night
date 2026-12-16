@@ -920,3 +920,20 @@ nav {
 .diff-hunk {
   color: var(--accent);
 }
+
+/* 送信に失敗したときのGitの出力。長いパスも折り返す */
+.publish-detail {
+  margin: 0.5rem 0 0;
+  font-size: 0.75em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.publish-unsent form,
+#publish-form button {
+  margin-top: 0.5rem;
+}
+
+#publish-form {
+  margin-bottom: 1rem;
+}
