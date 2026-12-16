@@ -1,12 +1,14 @@
 import json
-from collections.abc import Iterator
+import random
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from . import Character, Dialogue, EndState, Session, write_json
+from . import Character, EndState, Session, write_json
+from .dialogue import Dialogue, parse_dialogue
 
 _DAILY_RECOVERY = 20
 _REST_RECOVERY = 30
@@ -97,8 +99,10 @@ def load_definitions(directory: Path) -> Definitions:
     }
     requests = json.loads((directory / "requests.json").read_text(encoding="utf8"))
     dialogues = {
-        key: json.loads(
-            (directory / "dialogue" / f"{key}.json").read_text(encoding="utf8")
+        key: parse_dialogue(
+            json.loads(
+                (directory / "dialogue" / f"{key}.json").read_text(encoding="utf8")
+            )
         )
         for key in characters
     }
@@ -180,6 +184,10 @@ class Game:
     accepted_day: int = 0
     session: Session | None = None
     save_dir: Path | None = None
+    # セッションの口上で、最初に一致した条件の候補から1件選ぶ
+    choose_line: Callable[[Sequence[str]], str] = field(
+        default=random.choice, repr=False, compare=False
+    )
 
     @property
     def session_done(self) -> bool:
@@ -292,6 +300,7 @@ class Game:
         self.session = Session(
             self.people[key].character,
             dialogue=self.definitions.dialogues[key],
+            choose_line=self.choose_line,
             stamina=contract.stamina,
             max_stamina=contract.max_stamina,
         )
@@ -384,7 +393,12 @@ class Game:
         )
 
 
-def new_game(definitions: Definitions, save_dir: Path | None = None) -> Game:
+def new_game(
+    definitions: Definitions,
+    save_dir: Path | None = None,
+    *,
+    choose_line: Callable[[Sequence[str]], str] = random.choice,
+) -> Game:
     data = definitions
     people = {
         key: Person(
@@ -399,7 +413,7 @@ def new_game(definitions: Definitions, save_dir: Path | None = None) -> Game:
         )
         for key, d in data.characters.items()
     }
-    return Game(data, people, {}, save_dir=save_dir)
+    return Game(data, people, {}, save_dir=save_dir, choose_line=choose_line)
 
 
 def load_game(
@@ -407,12 +421,13 @@ def load_game(
     slot: Slot = "auto",
     *,
     definitions: Definitions,
+    choose_line: Callable[[Sequence[str]], str] = random.choice,
 ) -> Game:
     path = _slot_path(save_dir, slot)
     if not path.exists():
         raise ValueError("保存データがありません")
     data = json.loads(path.read_text(encoding="utf8"))
-    game = new_game(definitions, save_dir)
+    game = new_game(definitions, save_dir, choose_line=choose_line)
     game.day = data["day"]
     game.money = data["money"]
     game.active = data["active"] and game._offer(data["active"])

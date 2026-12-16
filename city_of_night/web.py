@@ -1,4 +1,6 @@
 import mimetypes
+import random
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -37,8 +39,17 @@ class _StripPrefix:
         await self.app(scope, receive, send)
 
 
-def create_app(save_dir: Path, content_dir: Path, root_path: str = "") -> FastAPI:
-    """content_dir のキャラクター・依頼・台詞で遊ぶWeb版を作る。"""
+def create_app(
+    save_dir: Path,
+    content_dir: Path,
+    root_path: str = "",
+    *,
+    choose_line: Callable[[Sequence[str]], str] = random.choice,
+) -> FastAPI:
+    """content_dir のキャラクター・依頼・台詞で遊ぶWeb版を作る。
+
+    choose_line は口上の候補から1件選ぶ。テストでは抽選結果を制御できる。
+    """
     definitions = load_definitions(content_dir)
     # Windowsのレジストリに左右されず、RFC 9239の種類で配信する
     mimetypes.add_type("text/javascript", ".js")
@@ -58,7 +69,9 @@ def create_app(save_dir: Path, content_dir: Path, root_path: str = "") -> FastAP
     # 転送先の / で1回だけ表示する結果画面（テンプレート名と値）。サーバーに残さない
     pending: list[tuple[str, dict[str, object]]] = []
     if has_save(save_dir):
-        shared["game"] = load_game(save_dir, definitions=definitions)
+        shared["game"] = load_game(
+            save_dir, definitions=definitions, choose_line=choose_line
+        )
 
     def title_page(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(
@@ -251,7 +264,7 @@ def create_app(save_dir: Path, content_dir: Path, root_path: str = "") -> FastAP
 
     @app.post("/new")
     def start() -> RedirectResponse:
-        game = new_game(definitions, save_dir)
+        game = new_game(definitions, save_dir, choose_line=choose_line)
         game.autosave()
         shared["game"] = game
         return RedirectResponse(root_path + "/", status_code=303)
@@ -259,7 +272,12 @@ def create_app(save_dir: Path, content_dir: Path, root_path: str = "") -> FastAP
     @app.post("/load/{slot}")
     def load(slot: str) -> RedirectResponse:
         try:
-            game = load_game(save_dir, _parse_slot(slot), definitions=definitions)
+            game = load_game(
+                save_dir,
+                _parse_slot(slot),
+                definitions=definitions,
+                choose_line=choose_line,
+            )
         except ValueError as error:
             raise HTTPException(404, str(error)) from None
         game.autosave()

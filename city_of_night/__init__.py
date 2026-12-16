@@ -1,14 +1,15 @@
 import json
 import os
-from collections.abc import Callable
+import random
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import MappingProxyType
 
+from .dialogue import Dialogue
+
 _DEFAULT_CHARACTER_ID = "akari"
-# コマンドID → 成否 → 好感度帯 → アビリティ段階 → 口上
-type Dialogue = dict[str, dict[str, dict[str, dict[str, str]]]]
 
 
 @dataclass(frozen=True)
@@ -180,6 +181,10 @@ class Session:
     stamina_changes: dict[str, int] = field(default_factory=_STAMINA_CHANGES.copy)
     # 人物と同じコンテンツディレクトリから読み込んだ、その人物の台詞
     dialogue: Dialogue = field(kw_only=True, repr=False, compare=False)
+    # 最初に一致した条件の候補から1件選ぶ。テストでは抽選結果を制御できる。
+    choose_line: Callable[[Sequence[str]], str] = field(
+        default=random.choice, kw_only=True, repr=False, compare=False
+    )
     _finished: bool = field(default=False, init=False)
 
     def _ensure_active(self) -> None:
@@ -359,9 +364,11 @@ class Session:
         self.results.gained_experience["M"] += effect.pleasure_m * 100
 
         outcome = "success" if action.success else "failure"
-        affection = "50_or_more" if self.character.affection >= 50 else "below_50"
-        ability_level = "1_or_more" if self.character.ability_levels["M"] >= 1 else "0"
-        line = self.dialogue[action.command_id][outcome][affection][ability_level]
+        line = self.choose_line(
+            self.dialogue[action.command_id][outcome].candidates(
+                self.character.affection, self.character.ability_levels
+            )
+        )
         details = TurnDetails(
             power,
             effect.rejection,
