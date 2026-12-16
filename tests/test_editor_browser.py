@@ -21,7 +21,7 @@ from .test_browser import (
     _watch,
 )
 
-LABEL = "アカリ・会話・成功・開始時の好感度50以上・Mアビリティ Lv.0"
+LABEL = "アカリ・会話・成功・開始時の好感度50以上・候補1"
 
 
 @pytest.fixture(scope="module")

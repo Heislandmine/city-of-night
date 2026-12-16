@@ -13,7 +13,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .commands import FINISH, command_menu, find_item
 from .editor import (
-    FILTERS,
+    SELECT_FILTERS,
+    VALUE_FILTERS,
+    VALUE_LABELS,
     Draft,
     DraftStore,
     Line,
@@ -276,14 +278,16 @@ def create_app(
 
     @app.get("/editor/dialogue", response_class=HTMLResponse)
     def dialogue_list(request: Request) -> HTMLResponse:
-        conditions = {name: request.query_params.get(name, "") for name in FILTERS}
+        names = (*SELECT_FILTERS, *VALUE_FILTERS)
+        query = {name: request.query_params.get(name, "") for name in names}
         return templates.TemplateResponse(
             request,
             "editor_list.html",
             {
-                "lines": find_lines(definitions, conditions),
+                "lines": find_lines(definitions, query),
                 "choices": filter_choices(definitions),
-                "conditions": conditions,
+                "value_labels": VALUE_LABELS,
+                "query": query,
                 "drafted": drafts.keys(definitions.dialogues),
             },
         )
@@ -303,6 +307,7 @@ def create_app(
         message: str | None = None,
         saved: bool = False,
         latest: Draft | None = None,
+        draft_original: str | None = None,
         status: int = 200,
     ) -> HTMLResponse:
         """台詞の編集画面。HTMXの送信には入力欄の部分だけを返す。"""
@@ -321,12 +326,13 @@ def create_app(
                 "message": message,
                 "saved": saved,
                 "latest": latest,
+                "draft_original": draft_original,
             },
             status_code=status,
         )
 
     @app.get(
-        "/editor/dialogue/{character}/{command}/{outcome}/{affection}/{ability}",
+        "/editor/dialogue/{character}/{command}/{outcome}/{rule}/{candidate}",
         response_class=HTMLResponse,
     )
     def edit_line(
@@ -334,10 +340,10 @@ def create_app(
         character: str,
         command: str,
         outcome: str,
-        affection: str,
-        ability: str,
+        rule: str,
+        candidate: str,
     ) -> HTMLResponse:
-        line = line_or_404(LineKey(character, command, outcome, affection, ability))
+        line = line_or_404(LineKey(character, command, outcome, rule, candidate))
         draft = drafts.get(line.key)
         saved = request.query_params.get("saved") == "1"
         return line_page(
@@ -346,10 +352,11 @@ def create_app(
             text=draft.text if draft else line.text,
             version=draft.version if draft else 0,
             saved=saved and draft is not None,
+            draft_original=draft.original if draft else None,
         )
 
     @app.post(
-        "/editor/dialogue/{character}/{command}/{outcome}/{affection}/{ability}",
+        "/editor/dialogue/{character}/{command}/{outcome}/{rule}/{candidate}",
         response_model=None,
     )
     async def save_line(
@@ -357,12 +364,12 @@ def create_app(
         character: str,
         command: str,
         outcome: str,
-        affection: str,
-        ability: str,
+        rule: str,
+        candidate: str,
     ) -> Response:
         if not _same_site(request):
             raise HTTPException(403, "外部のサイトからは保存できません")
-        line = line_or_404(LineKey(character, command, outcome, affection, ability))
+        line = line_or_404(LineKey(character, command, outcome, rule, candidate))
         form = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
         text = form.get("text", [""])[0]
         try:

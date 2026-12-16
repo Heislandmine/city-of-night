@@ -618,6 +618,7 @@ nav {
 }
 
 .filters select,
+.filters input,
 .line-editor textarea {
   width: 100%;
   min-height: 2.75rem;
@@ -642,6 +643,19 @@ nav {
   padding: 0.5rem 0;
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
+}
+
+.chosen-mark {
+  padding: 0 0.4rem;
+  border: 1px solid var(--increase);
+  color: var(--increase);
+  font-size: 0.875em;
+}
+
+.filters-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.875em;
 }
 
 .draft-mark {
