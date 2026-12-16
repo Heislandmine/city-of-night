@@ -16,7 +16,10 @@ ID_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 @dataclass(frozen=True)
 class CharacterText:
-    """入力中の人物。数値の項目も入力した文字列のまま持つ。"""
+    """入力中の人物。数値の項目も入力した文字列のまま持つ。
+
+    disabled はこの人物の依頼を新規受注の候補から外す（無効にする）かどうか。
+    """
 
     name: str = ""
     age: str = ""
@@ -25,6 +28,7 @@ class CharacterText:
     affection: str = ""
     experience: tuple[str, ...] = ("",) * len(EXPERIENCES)
     max_stamina: str = ""
+    disabled: bool = False
 
 
 def _number(value: float) -> str:
@@ -42,6 +46,7 @@ def character_text(definition: CharacterDefinition) -> CharacterText:
         _number(definition.affection),
         tuple(_number(definition.experience.get(e, 0)) for e in EXPERIENCES),
         str(definition.max_stamina),
+        definition.disabled,
     )
 
 
@@ -55,6 +60,7 @@ def parse_character_form(form: Mapping[str, str]) -> CharacterText:
         form.get("affection", "").strip(),
         tuple(form.get(f"exp-{e}", "").strip() for e in EXPERIENCES),
         form.get("max_stamina", "").strip(),
+        "disabled" in form,
     )
 
 
@@ -77,6 +83,7 @@ def character_json(text: CharacterText) -> dict[str, Any]:
         "affection": text.affection,
         "experience": dict(zip(EXPERIENCES, text.experience, strict=True)),
         "max_stamina": text.max_stamina,
+        "disabled": text.disabled,
     }
 
 
@@ -89,6 +96,8 @@ def character_from_json(data: Mapping[str, Any]) -> CharacterText:
         data["affection"],
         tuple(data["experience"][e] for e in EXPERIENCES),
         data["max_stamina"],
+        # 無効化を加える前（#82）の下書きにはない
+        data.get("disabled", False),
     )
 
 

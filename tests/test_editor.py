@@ -37,7 +37,9 @@ class _FormReader(HTMLParser):
             return
         name = values.get("name")
         if tag == "input" and name:
-            self.fields[name] = values.get("value", "")
+            # ブラウザと同じく、チェックのないチェックボックスは送らない
+            if values.get("type") != "checkbox" or "checked" in values:
+                self.fields[name] = values.get("value", "")
         elif tag == "textarea" and name:
             self._textarea = name
             self.fields[name] = ""

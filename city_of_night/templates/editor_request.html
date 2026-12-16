@@ -69,6 +69,10 @@
 {% for key, title in prerequisites %}<option value="{{ key }}"{% if key == text.prerequisite %} selected{% endif %}>{{ title }}</option>
 {% endfor %}</select></p>{{ field_problems(problems, "prerequisite") }}
 </fieldset>
+<fieldset class="rule">
+<legend>受注</legend>
+<p><label class="apply-choice"><input id="request-disabled" name="disabled" type="checkbox" value="1"{% if text.disabled %} checked{% endif %}><span>無効にする（新規受注の候補から外す）</span></label></p>
+</fieldset>
 <p><button type="submit" class="op" name="op" value="preview">プレビュー</button></p>
 <div class="save-bar">
 <button type="submit" name="op" value="save">下書き保存</button>

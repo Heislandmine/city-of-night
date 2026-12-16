@@ -4,7 +4,7 @@
 <h1>人物の編集</h1>
 <p><a class="dialogue-item" href="{{ root }}/editor/characters/new"><span>新しい人物</span></a></p>
 <ul class="dialogue-list">
-{% for character_id, name, drafted, registered in characters %}<li><a class="dialogue-item" href="{{ root }}/editor/characters/{{ character_id }}"><span>{{ name }}（{{ character_id }}）</span>{% if not registered %}<span class="draft-mark">未登録</span>{% endif %}{% if drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>
+{% for character_id, name, drafted, registered, disabled in characters %}<li><a class="dialogue-item" href="{{ root }}/editor/characters/{{ character_id }}"><span>{{ name }}（{{ character_id }}）</span>{% if not registered %}<span class="draft-mark">未登録</span>{% endif %}{% if disabled %}<span class="draft-mark">無効</span>{% endif %}{% if drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>
 {% endfor %}</ul>
 <nav class="editor-nav">
 <a href="{{ root }}/editor/apply">ゲームに反映</a>

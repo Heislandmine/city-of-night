@@ -1176,19 +1176,34 @@ def problem_text(field: str, reason: str) -> str:
 def content_request(
     text: RequestText, current: Mapping[str, Any] | None
 ) -> dict[str, Any]:
-    """完成した依頼を requests.json の形式にする。今の項目の無関係なキーは残す。"""
-    return dict(current or {}) | {
-        "title": text.title,
-        "description": text.description,
-        "character_id": text.character,
-        "days": int(text.days),
-        "goals": [
-            {"stat": g.stat, "target": int(g.target), "reward": int(g.reward)}
-            for g in text.goals
-        ],
-        "bonus": int(text.bonus),
-        "prerequisite": text.prerequisite or None,
-    }
+    """完成した依頼を requests.json の形式にする。今の項目の無関係なキーは残す。
+
+    無効な依頼には "disabled": true を書き、有効に戻すときはキーごと消す。
+    """
+    return _with_disabled(
+        dict(current or {})
+        | {
+            "title": text.title,
+            "description": text.description,
+            "character_id": text.character,
+            "days": int(text.days),
+            "goals": [
+                {"stat": g.stat, "target": int(g.target), "reward": int(g.reward)}
+                for g in text.goals
+            ],
+            "bonus": int(text.bonus),
+            "prerequisite": text.prerequisite or None,
+        },
+        text.disabled,
+    )
+
+
+def _with_disabled(data: dict[str, Any], disabled: bool) -> dict[str, Any]:
+    """無効なら "disabled": true を末尾に書き、有効ならキーごと消す。"""
+    result = {k: v for k, v in data.items() if k != "disabled"}
+    if disabled:
+        result["disabled"] = True
+    return result
 
 
 def _file_request(request_id: str, data: object) -> RequestText | None:
@@ -1216,19 +1231,26 @@ def _character_path(content_dir: Path, character: str) -> Path:
 def content_character(
     text: CharacterText, current: Mapping[str, Any] | None
 ) -> dict[str, Any]:
-    """完成した人物をキャラクターファイルの形式にする。今のファイルの無関係な項目は残す。"""
+    """完成した人物をキャラクターファイルの形式にする。今のファイルの無関係な項目は残す。
+
+    無効な人物には "disabled": true を書き、有効に戻すときはキーごと消す。
+    """
     base = dict(current or {})
     profile = dict(base.get("profile", {}))
     profile.update(name=text.name, age=int(text.age), job=text.job, intro=text.intro)
-    return base | {
-        "profile": profile,
-        "affection": _content_bound(text.affection),
-        "experience": {
-            e: _content_bound(value)
-            for e, value in zip(EXPERIENCES, text.experience, strict=True)
+    return _with_disabled(
+        base
+        | {
+            "profile": profile,
+            "affection": _content_bound(text.affection),
+            "experience": {
+                e: _content_bound(value)
+                for e, value in zip(EXPERIENCES, text.experience, strict=True)
+            },
+            "max_stamina": int(text.max_stamina),
         },
-        "max_stamina": int(text.max_stamina),
-    }
+        text.disabled,
+    )
 
 
 def _character_apply_problems(
@@ -1256,6 +1278,7 @@ def _file_character(data: object) -> CharacterText | None:
                 data["affection"],
                 MappingProxyType(data["experience"]),
                 data["max_stamina"],
+                data.get("disabled", False),
             )
         )
     except AssertionError, KeyError, TypeError:

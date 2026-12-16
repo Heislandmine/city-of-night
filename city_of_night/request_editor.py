@@ -30,7 +30,10 @@ class GoalText:
 
 @dataclass(frozen=True)
 class RequestText:
-    """入力中の依頼。prerequisite は前提依頼のID（なしは空欄）。"""
+    """入力中の依頼。prerequisite は前提依頼のID（なしは空欄）。
+
+    disabled は新規受注の候補から外す（無効にする）かどうか。
+    """
 
     title: str = ""
     description: str = ""
@@ -39,6 +42,7 @@ class RequestText:
     goals: tuple[GoalText, ...] = (GoalText(),)
     bonus: str = "0"
     prerequisite: str = ""
+    disabled: bool = False
 
 
 def request_text(request: Request) -> RequestText:
@@ -51,6 +55,7 @@ def request_text(request: Request) -> RequestText:
         tuple(GoalText(g.stat, str(g.target), str(g.reward)) for g in request.goals),
         str(request.bonus),
         request.prerequisite or "",
+        request.disabled,
     )
 
 
@@ -74,6 +79,7 @@ def parse_request_form(form: Mapping[str, str]) -> RequestText:
         ),
         form.get("bonus", "").strip(),
         form.get("prerequisite", ""),
+        "disabled" in form,
     )
 
 
@@ -115,6 +121,7 @@ def request_json(text: RequestText) -> dict[str, Any]:
         ],
         "bonus": text.bonus,
         "prerequisite": text.prerequisite,
+        "disabled": text.disabled,
     }
 
 
@@ -127,6 +134,8 @@ def request_from_json(data: Mapping[str, Any]) -> RequestText:
         tuple(GoalText(**g) for g in data["goals"]),
         data["bonus"],
         data["prerequisite"],
+        # 無効化を加える前（#82）の下書きにはない
+        data.get("disabled", False),
     )
 
 

@@ -72,6 +72,8 @@ class CharacterDefinition:
     affection: float
     experience: MappingProxyType[str, float]
     max_stamina: int
+    # 無効な人物の依頼は新規受注の候補に出さない。IDと定義は残す
+    disabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,8 @@ class Request:
     goals: tuple[Goal, ...]
     bonus: int = 0
     prerequisite: str | None = None
+    # 無効な依頼は新規受注の候補に出さない。IDと定義は残す
+    disabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,7 @@ def load_definitions(directory: Path) -> Definitions:
                     row["affection"],
                     MappingProxyType(row["experience"]),
                     row["max_stamina"],
+                    row.get("disabled", False),
                 )
                 for key, row in characters.items()
             }
@@ -279,6 +284,8 @@ class Game:
             self._offer(r.id)
             for r in self.definitions.requests.values()
             if r.id not in self.finished
+            and not r.disabled
+            and not self.definitions.characters[r.character_id].disabled
             and (
                 r.prerequisite is None
                 or (
