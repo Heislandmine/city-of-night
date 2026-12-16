@@ -1,14 +1,31 @@
 {
   "talk": {
     "success": {
-      "below_50": {
-        "0": "「ふふっ、そうなんだ」",
-        "1_or_more": "「ふふっ、もう少し話していたいな」"
-      },
-      "50_or_more": {
-        "0": "「あなたと話すと、つい時間を忘れちゃうね」",
-        "1_or_more": "「気づいたら、あなたに何でも話してるね」"
-      }
+      "rules": [
+        {
+          "conditions": [{"item": "affection", "min": 80}],
+          "lines": [
+            "「あなたといると、時間が止まればいいのにって思う」",
+            "「ねえ、もっと近くにいてもいい？」"
+          ]
+        },
+        {
+          "conditions": [
+            {"item": "affection", "min": 50},
+            {"item": "ability.M", "min": 1}
+          ],
+          "lines": ["「気づいたら、あなたに何でも話してるね」"]
+        },
+        {
+          "conditions": [{"item": "affection", "min": 50}],
+          "lines": ["「あなたと話すと、つい時間を忘れちゃうね」"]
+        },
+        {
+          "conditions": [{"item": "ability.M", "min": 1}],
+          "lines": ["「ふふっ、もう少し話していたいな」"]
+        }
+      ],
+      "default": ["「ふふっ、そうなんだ」"]
     }
   },
   "kiss": {

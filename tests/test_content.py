@@ -26,7 +26,7 @@ def test_台詞もキャラクターや依頼と同じディレクトリから�
 
     assert data.characters["akari"].profile.name == "アカリ選択"
     assert data.requests["akari1"].title == "依頼選択"
-    assert data.dialogues["akari"]["talk"]["success"]["below_50"]["0"] == "「口上選択」"
+    assert data.dialogues["akari"]["talk"]["success"].default == ("「口上選択」",)
 
 
 @pytest.mark.parametrize(

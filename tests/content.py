@@ -22,9 +22,7 @@ def variant(directory: Path, label: str) -> Path:
     path.write_text(json.dumps(requests, ensure_ascii=False), encoding="utf-8")
     path = directory / "dialogue" / "akari.json"
     dialogue = json.loads(path.read_text(encoding="utf-8"))
-    for lines in dialogue["talk"]["success"].values():
-        for level in lines:
-            lines[level] = f"「口上{label}」"
+    dialogue["talk"]["success"] = {"default": [f"「口上{label}」"]}
     path.write_text(json.dumps(dialogue, ensure_ascii=False), encoding="utf-8")
     return directory
 
