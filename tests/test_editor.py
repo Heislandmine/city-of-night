@@ -19,10 +19,11 @@ AKARI_TABLE = "/editor/dialogue/akari/talk/success"
 
 
 class _FormReader(HTMLParser):
-    """台詞表の入力欄の値を集める。ボタンは含めない。"""
+    """form_id の入力欄の値を集める。ボタンは含めない。"""
 
-    def __init__(self) -> None:
+    def __init__(self, form_id: str = "table-editor") -> None:
         super().__init__()
+        self._form_id = form_id
         self.fields: dict[str, str] = {}
         self._inside = False
         self._textarea: str | None = None
@@ -30,7 +31,7 @@ class _FormReader(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {key: value or "" for key, value in attrs}
-        if tag == "form" and values.get("id") == "table-editor":
+        if tag == "form" and values.get("id") == self._form_id:
             self._inside = True
         if not self._inside:
             return
@@ -59,12 +60,12 @@ class _FormReader(HTMLParser):
             self.fields[self._textarea] += data
 
 
-def _form(html: str) -> dict[str, str]:
-    """台詞表の編集画面の入力欄の値。"""
-    reader = _FormReader()
+def _form(html: str, form_id: str = "table-editor") -> dict[str, str]:
+    """編集画面の入力欄の値。既定は台詞表の入力欄。"""
+    reader = _FormReader(form_id)
     reader.feed(html)
     reader.close()
-    assert reader.fields, "台詞表の入力欄がない"
+    assert reader.fields, f"{form_id} の入力欄がない"
     return reader.fields
 
 

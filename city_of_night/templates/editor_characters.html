@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>人物の編集</h1>
+<p><a class="dialogue-item" href="{{ root }}/editor/characters/new"><span>新しい人物</span></a></p>
+<ul class="dialogue-list">
+{% for character_id, name, drafted, registered in characters %}<li><a class="dialogue-item" href="{{ root }}/editor/characters/{{ character_id }}"><span>{{ name }}（{{ character_id }}）</span>{% if not registered %}<span class="draft-mark">未登録</span>{% endif %}{% if drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>
+{% endfor %}</ul>
+<nav class="editor-nav">
+<a href="{{ root }}/editor/apply">ゲームに反映</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

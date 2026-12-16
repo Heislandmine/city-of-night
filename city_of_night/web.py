@@ -13,14 +13,24 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from .character_editor import (
+    EXPERIENCES,
+    CharacterText,
+    character_problems,
+    character_text,
+    parse_character_form,
+)
 from .commands import FINISH, command_menu, find_item
 from .editor import (
     COMMANDS,
     OUTCOMES,
+    REQUIRED_TABLES,
     SELECT_FILTERS,
+    TEMPLATE_TABLE,
     VALUE_FILTERS,
     VALUE_LABELS,
     ApplyRefused,
+    BadId,
     Draft,
     DraftStore,
     LineKey,
@@ -327,12 +337,30 @@ def create_app(
         url = f"{root_path}/editor/dialogue/{key.anchor}"
         return RedirectResponse(url, status_code=303)
 
+    def draft_name(character: str) -> str | None:
+        """未登録の人物なら、下書きの名前（空ならID）を返す。登録済みや下書きがなければ None。"""
+        if character in definitions.characters:
+            return None
+        draft = drafts.get_character(character)
+        if draft is None:
+            return None
+        return draft.character.name.strip() or character
+
+    def label(key: TableKey) -> str:
+        return table_label(definitions, key, draft_name(key.character))
+
     def table_or_404(key: TableKey) -> TableText:
-        """台詞ファイルにある台詞表を入力欄の値にして返す。"""
+        """台詞ファイルにある台詞表を入力欄の値にして返す。
+
+        未登録の人物の下書きがあれば、必要な台詞表はひな形から書き始められる。
+        """
         table = find_table(definitions, key)
-        if table is None:
-            raise HTTPException(404, "台詞がありません")
-        return table_text(table)
+        if table is not None:
+            return table_text(table)
+        required = (key.command, key.outcome) in REQUIRED_TABLES
+        if required and draft_name(key.character) is not None:
+            return TEMPLATE_TABLE
+        raise HTTPException(404, "台詞がありません")
 
     def table_page(
         request: Request,
@@ -362,7 +390,7 @@ def create_app(
             name,
             {
                 "key": key,
-                "label": table_label(definitions, key),
+                "label": label(key),
                 "table": table,
                 "current": current,
                 "changed": original if original not in (None, current) else None,
@@ -373,7 +401,8 @@ def create_app(
                 "latest": latest,
                 "problems": table_problems(table),
                 "items": item_choices(),
-                "name": definitions.characters[key.character].profile.name,
+                "name": draft_name(key.character)
+                or definitions.characters[key.character].profile.name,
                 "command": COMMANDS.get(key.command, key.command),
                 "outcome": OUTCOMES.get(key.outcome, key.outcome),
             },
@@ -464,6 +493,200 @@ def create_app(
             original=draft.original,
         )
 
+    @app.get("/editor/characters", response_class=HTMLResponse)
+    def character_list(request: Request) -> HTMLResponse:
+        found = drafts.character_drafts()
+        characters = [
+            (key, definition.profile.name, key in found, True)
+            for key, definition in definitions.characters.items()
+        ]
+        characters.extend(
+            (key, draft.character.name or key, True, False)
+            for key, draft in found.items()
+            if key not in definitions.characters
+        )
+        return templates.TemplateResponse(
+            request, "editor_characters.html", {"characters": characters}
+        )
+
+    def character_page(
+        request: Request,
+        character_id: str | None,
+        *,
+        text: CharacterText,
+        version: int,
+        new_id: str = "",
+        message: str | None = None,
+        saved: bool = False,
+        preview: bool = False,
+        status: int = 200,
+    ) -> HTMLResponse:
+        """人物の編集画面。character_id が None なら新しい人物（IDを入力する）。"""
+        registered = character_id in definitions.characters
+        return templates.TemplateResponse(
+            request,
+            "editor_character.html",
+            {
+                "character_id": character_id,
+                "registered": registered,
+                "new_id": new_id,
+                "text": text,
+                "version": version,
+                "message": message,
+                "saved": saved,
+                "preview": preview,
+                "problems": character_problems(text),
+                "experiences": EXPERIENCES,
+                "templates": []
+                if character_id is None or registered
+                else [
+                    (key, label(key), drafts.get(key) is not None)
+                    for key in (
+                        TableKey(character_id, command, outcome)
+                        for command, outcome in REQUIRED_TABLES
+                    )
+                ],
+            },
+            status_code=status,
+        )
+
+    async def read_form(request: Request) -> dict[str, str]:
+        fields = parse_qs(
+            (await request.body()).decode("utf-8"), keep_blank_values=True
+        )
+        return {name: values[0] for name, values in fields.items()}
+
+    def form_version(form: dict[str, str]) -> int:
+        try:
+            return int(form.get("version", ""))
+        except ValueError:
+            raise HTTPException(400, "入力欄の値を読めません") from None
+
+    @app.get("/editor/characters/new", response_class=HTMLResponse)
+    def new_character(request: Request) -> HTMLResponse:
+        return character_page(request, None, text=CharacterText(), version=0)
+
+    @app.post("/editor/characters/new", response_model=None)
+    async def post_new_character(request: Request) -> Response:
+        """IDを確かめて新しい人物の下書きを保存する。プレビューは何も保存しない。"""
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは保存できません")
+        form = await read_form(request)
+        text = parse_character_form(form)
+        version = form_version(form)
+        new_id = form.get("id", "").strip()
+        if form.get("op", "save") != "save":
+            return character_page(
+                request, None, text=text, version=version, new_id=new_id, preview=True
+            )
+        try:
+            await run_in_threadpool(
+                drafts.save_character,
+                new_id,
+                text,
+                0,
+                None,
+                taken=set(definitions.characters),
+            )
+        except BadId as error:
+            return character_page(
+                request,
+                None,
+                text=text,
+                version=version,
+                new_id=new_id,
+                message=f"保存できません：{error}",
+                status=409,
+            )
+        except OSError:
+            return character_page(
+                request,
+                None,
+                text=text,
+                version=version,
+                new_id=new_id,
+                message="保存できません：下書きを書き込めませんでした。もう一度保存してください",
+                status=503,
+            )
+        url = f"{root_path}/editor/characters/{new_id}?saved=1"
+        return RedirectResponse(url, status_code=303)
+
+    def current_character(character_id: str) -> CharacterText | None:
+        """コンテンツにある人物を入力欄の値にして返す。未登録なら None。"""
+        definition = definitions.characters.get(character_id)
+        return None if definition is None else character_text(definition)
+
+    @app.get("/editor/characters/{character_id}", response_class=HTMLResponse)
+    def edit_character(request: Request, character_id: str) -> HTMLResponse:
+        current = current_character(character_id)
+        draft = drafts.get_character(character_id)
+        if draft is not None:
+            return character_page(
+                request,
+                character_id,
+                text=draft.character,
+                version=draft.version,
+                saved=request.query_params.get("saved") == "1",
+            )
+        if current is None:
+            raise HTTPException(404, "人物がいません")
+        return character_page(request, character_id, text=current, version=0)
+
+    @app.post("/editor/characters/{character_id}", response_model=None)
+    async def post_character(request: Request, character_id: str) -> Response:
+        """人物の下書きを保存する。IDはURLのものを使い、入力欄からは変えられない。"""
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは保存できません")
+        current = current_character(character_id)
+        if current is None and drafts.get_character(character_id) is None:
+            raise HTTPException(404, "人物がいません")
+        form = await read_form(request)
+        text = parse_character_form(form)
+        version = form_version(form)
+        if form.get("op", "save") != "save":
+            return character_page(
+                request, character_id, text=text, version=version, preview=True
+            )
+        try:
+            await run_in_threadpool(
+                drafts.save_character, character_id, text, version, current
+            )
+        except StaleDraft:
+            latest = drafts.get_character(character_id)
+            return character_page(
+                request,
+                character_id,
+                text=text,
+                version=latest.version if latest else 0,
+                message="保存できません：別の端末で先に保存されています。もう一度確認してから保存してください",
+                status=409,
+            )
+        except OSError:
+            return character_page(
+                request,
+                character_id,
+                text=text,
+                version=version,
+                message="保存できません：下書きを書き込めませんでした。もう一度保存してください",
+                status=503,
+            )
+        url = f"{root_path}/editor/characters/{character_id}?saved=1"
+        return RedirectResponse(url, status_code=303)
+
+    def character_label(character: str) -> str:
+        """「人物：ハル」のような表示。未登録なら下書きの名前を使う。"""
+        name = draft_name(character)
+        if name is None:
+            definition = definitions.characters.get(character)
+            name = definition.profile.name if definition else character
+        return f"人物：{name}"
+
+    def applied_label(key: TableKey | str) -> str | None:
+        """反映済みの人物・台詞表の表示。今の定義にないものは None。"""
+        if isinstance(key, str):
+            return character_label(key) if key in definitions.characters else None
+        return label(key) if find_table(definitions, key) is not None else None
+
     def apply_page(
         request: Request,
         *,
@@ -472,28 +695,35 @@ def create_app(
         applied: list[str] | None = None,
         status: int = 200,
     ) -> HTMLResponse:
-        """反映画面。下書きのある台詞表を、未完成の理由とともに並べる。"""
-        found = drafts.drafts(definitions.dialogues)
+        """反映画面。下書きのある人物と台詞表を、未完成の理由とともに並べる。"""
+        people = drafts.character_drafts()
+        found = drafts.drafts({*definitions.dialogues, *people})
+        published = [
+            (text, a.applied_at)
+            for a in drafts.applied()
+            if (text := applied_label(a.key)) is not None
+        ]
         return templates.TemplateResponse(
             request,
             "editor_apply.html",
             {
-                "drafts": [
+                "characters": [
                     (
                         key,
-                        table_label(definitions, key),
+                        character_label(key)
+                        + ("" if key in definitions.characters else "（新しい人物）"),
                         draft,
-                        table_problems(draft.table),
+                        character_problems(draft.character),
                     )
+                    for key, draft in people.items()
+                ],
+                "drafts": [
+                    (key, label(key), draft, table_problems(draft.table))
                     for key, draft in found.items()
                 ],
                 "message": message,
                 "reasons": reasons,
-                "published": [
-                    (table_label(definitions, a.key), a.applied_at)
-                    for a in drafts.applied()
-                    if find_table(definitions, a.key) is not None
-                ],
+                "published": published,
                 "applied": applied,
             },
             status_code=status,
@@ -505,7 +735,7 @@ def create_app(
 
     @app.post("/editor/apply", response_class=HTMLResponse)
     async def apply(request: Request) -> HTMLResponse:
-        """選んだ台詞表の下書きを台詞ファイルに書き、ゲームの定義を読み直す。"""
+        """選んだ人物と台詞表の下書きをコンテンツに書き、ゲームの定義を読み直す。"""
         if not _same_site(request):
             raise HTTPException(403, "外部のサイトからは反映できません")
         fields = parse_qs(
@@ -516,32 +746,46 @@ def create_app(
                 TableKey(*path.split("/")): int(fields[f"version-{path}"][0])
                 for path in fields.get("table", [])
             }
+            characters = {
+                character: int(fields[f"version-character-{character}"][0])
+                for character in fields.get("character", [])
+            }
         except KeyError, TypeError, ValueError:
             raise HTTPException(400, "選んだ台詞表を読めません") from None
+        labels = [character_label(c) for c in characters]
+        labels += [label(key) for key in selected]
         try:
-            before = await run_in_threadpool(apply_selected, selected)
+            before, before_characters = await run_in_threadpool(
+                apply_selected, selected, characters
+            )
         except ApplyRefused as error:
             return apply_page(
                 request, message=str(error), reasons=error.reasons, status=409
             )
         except OSError:
             message = (
-                "反映できません：台詞ファイルを書き込めませんでした。"
-                "元の台詞と下書きはそのままです"
+                "反映できません：ファイルを書き込めませんでした。"
+                "元の内容と下書きはそのままです"
             )
             return apply_page(request, message=message, status=503)
-        labels = [table_label(definitions, key) for key in selected]
         try:
             await run_in_threadpool(
-                drafts.mark_applied, selected, before, datetime.now()
+                drafts.mark_applied,
+                selected,
+                before,
+                datetime.now(),
+                characters,
+                before_characters,
             )
         except OSError:
             message = "反映済みの記録と下書きの整理に失敗しました。下書きは残っています"
             return apply_page(request, message=message, applied=labels)
         return apply_page(request, applied=labels)
 
-    def apply_selected(selected: dict[TableKey, int]) -> dict[TableKey, TableText]:
-        """共有ゲームの状態を確かめてから書き込み、定義を差し替える。反映前の台詞表を返す。
+    def apply_selected(
+        selected: dict[TableKey, int], characters: dict[str, int]
+    ) -> tuple[dict[TableKey, TableText | None], dict[str, CharacterText | None]]:
+        """共有ゲームの状態を確かめてから書き込み、定義を差し替える。反映前の内容を返す。
 
         確認から差し替えまでの間に別端末でセッションが始まらないよう、開始と排他にする。
         """
@@ -550,16 +794,18 @@ def create_app(
             game = shared.get("game")
             if game is not None and game.session is not None:
                 raise ApplyRefused("セッション中は反映できません")
-            new = apply_drafts(content_dir, definitions, drafts, selected)
+            new = apply_drafts(content_dir, definitions, drafts, selected, characters)
             before = {
-                key: table_text(table)
+                key: None
+                if (table := find_table(definitions, key)) is None
+                else table_text(table)
                 for key in selected
-                if (table := find_table(definitions, key)) is not None
             }
+            before_characters = {c: current_character(c) for c in characters}
             definitions = new
             if game is not None:
                 game.definitions = definitions
-            return before
+            return before, before_characters
 
     @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:

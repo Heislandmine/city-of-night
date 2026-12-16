@@ -1,0 +1,55 @@
+{% extends "layout.html" %}
+{% block main %}
+{% set action = root ~ "/editor/characters/" ~ (character_id or "new") %}
+<main id="screen" class="editor">
+<h1>人物の編集</h1>
+{% if character_id %}<p class="line-label">ID：{{ character_id }}{% if not registered %}（未登録）{% endif %}</p>{% endif %}
+<form id="character-editor" class="table-editor" method="post" action="{{ action }}">
+{# 入力欄でEnterを押したときに送られる既定のボタン #}
+<button type="submit" class="default-submit" name="op" value="save" tabindex="-1" aria-hidden="true">下書き保存</button>
+{% if saved %}<p class="message" role="status">下書きを保存しました</p>{% endif %}
+{% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
+{% if preview %}{# 拠点の依頼一覧で対象者を示す行と同じ見た目で見せる #}
+<section class="preview" aria-label="プレビュー" tabindex="-1">
+<h2>プレビュー</h2>
+<p>{{ text.name }} {{ text.age }}歳 {{ text.job }}<br>{{ text.intro }}</p>
+<p>好感度 {{ text.affection }} 体力 {{ text.max_stamina }}/{{ text.max_stamina }}</p>
+<p>経験 {% for e in experiences %}{{ e }} {{ text.experience[loop.index0] }}{% if not loop.last %}・{% endif %}{% endfor %}</p>
+</section>{% endif %}
+{% if problems %}<section class="problems-box">
+<h2>未完成の項目</h2>
+<p>下書きには保存できますが、ゲームに反映するには直してください。</p>
+<ul class="problems">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+</section>{% endif %}
+<input type="hidden" name="version" value="{{ version }}">
+<fieldset class="rule">
+<legend>プロフィール</legend>
+{% if not character_id %}<p><label for="character-id">ID（英小文字で始め、英小文字・数字・_。登録後は変更できません）</label>
+<input id="character-id" name="id" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" value="{{ new_id }}"></p>{% endif %}
+<p><label for="character-name">名前</label><input id="character-name" name="name" type="text" value="{{ text.name }}"></p>
+<p><label for="character-age">年齢</label><input id="character-age" name="age" type="text" inputmode="numeric" value="{{ text.age }}"></p>
+<p><label for="character-job">職業</label><input id="character-job" name="job" type="text" value="{{ text.job }}"></p>
+<p><label for="character-intro">紹介文</label><textarea id="character-intro" name="intro" rows="3">{{ text.intro }}</textarea></p>
+</fieldset>
+<fieldset class="rule">
+<legend>初期値</legend>
+<p><label for="character-affection">初期好感度（-100〜100）</label><input id="character-affection" name="affection" type="text" inputmode="decimal" value="{{ text.affection }}"></p>
+{% for e in experiences %}<p><label for="character-exp-{{ e }}">{{ e }}経験</label><input id="character-exp-{{ e }}" name="exp-{{ e }}" type="text" inputmode="decimal" value="{{ text.experience[loop.index0] }}"></p>
+{% endfor %}<p><label for="character-max-stamina">最大体力</label><input id="character-max-stamina" name="max_stamina" type="text" inputmode="numeric" value="{{ text.max_stamina }}"></p>
+</fieldset>
+<p><button type="submit" class="op" name="op" value="preview">プレビュー</button></p>
+<div class="save-bar">
+<button type="submit" name="op" value="save">下書き保存</button>
+</div>
+</form>
+{% if templates %}<section class="templates" aria-label="必要な台詞">
+<h2>必要な台詞</h2>
+<p class="editor-hint">ゲームに反映するには、次の台詞をすべて書いて人物と一緒に反映してください。</p>
+<ul class="dialogue-list">{% for key, label, drafted in templates %}<li><a class="dialogue-item" href="{{ root }}/editor/dialogue/{{ key.path }}"><span>{{ label }}</span>{% if drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>{% endfor %}</ul>
+</section>{% endif %}
+<nav class="editor-nav">
+<a href="{{ root }}/editor/characters">人物の一覧へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

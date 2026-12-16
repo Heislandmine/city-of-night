@@ -248,3 +248,71 @@ def test_下書きを選んでゲームに反映すると反映済みに並び�
             assert problems == []
         finally:
             context.close()
+
+
+PHONES = [name for name, size in VIEWPORTS.items() if size["touch"]]
+
+
+@pytest.mark.parametrize("viewport", PHONES)
+def test_スマホで新しい人物と必要な台詞を書いてまとめて反映すると反映済みに並ぶ(
+    browser: Browser, tmp_path: Path, viewport
+):
+    size = VIEWPORTS[viewport]
+    content = Path(shutil.copytree(SAMPLE, tmp_path / "content"))
+    with _serve(tmp_path, "--content-dir", str(content)) as url:
+        context = _new_context(browser, viewport)
+        page = context.new_page()
+        problems = _watch(page)
+        try:
+            page.goto(f"{url}/title")
+            _press(page.get_by_role("link", name="人物の編集"), True)
+            _press(page.get_by_role("link", name="新しい人物"), True)
+            values = {
+                "ID": "haru",
+                "名前": "ハル",
+                "年齢": "22",
+                "職業": "花屋",
+                "紹介文": "朝の市場で花を選ぶのが日課。",
+                "初期好感度": "20",
+                "最大体力": "90",
+            }
+            for label, value in values.items():
+                page.get_by_label(label).fill(value)
+            for part in "BCVAM":
+                page.get_by_label(f"{part}経験").fill("0")
+            _press(page.get_by_role("button", name="プレビュー"), True)
+            expect(page.get_by_role("region", name="プレビュー")).to_contain_text(
+                "ハル 22歳 花屋"
+            )
+            _assert_fits(page, size["width"])
+            _press(page.get_by_role("button", name="下書き保存"), True)
+            expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+
+            for name in ("ハル・会話・成功", "ハル・キス・成功", "ハル・キス・失敗"):
+                _press(page.get_by_role("link", name=name), True)
+                page.get_by_label("通常の台詞・候補1", exact=True).fill(f"「{name}」")
+                _press(page.get_by_role("button", name="下書き保存"), True)
+                expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+                page.goto(f"{url}/editor/characters/haru")
+
+            page.goto(f"{url}/title")
+            _press(page.get_by_role("link", name="ゲームに反映"), True)
+            for name in (
+                "人物：ハル（新しい人物）",
+                "ハル・会話・成功",
+                "ハル・キス・成功",
+                "ハル・キス・失敗",
+            ):
+                _press(page.get_by_role("checkbox", name=name), True)
+            _assert_fits(page, size["width"])
+            _press(page.get_by_role("button", name="選んだ下書きを反映"), True)
+
+            expect(page.get_by_role("status")).to_contain_text("反映しました")
+            applied = page.get_by_role("region", name="反映済み（未公開）")
+            expect(applied).to_contain_text("人物：ハル")
+            expect(applied).to_contain_text("ハル・キス・失敗")
+            assert (content / "characters" / "haru.json").exists()
+            assert (content / "dialogue" / "haru.json").exists()
+            assert problems == []
+        finally:
+            context.close()
