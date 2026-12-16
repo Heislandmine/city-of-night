@@ -13,17 +13,30 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .commands import FINISH, command_menu, find_item
 from .editor import (
+    COMMANDS,
+    OUTCOMES,
     SELECT_FILTERS,
     VALUE_FILTERS,
     VALUE_LABELS,
     Draft,
     DraftStore,
-    Line,
     LineKey,
+    Preview,
     StaleDraft,
+    TableKey,
+    TableText,
+    apply_op,
     filter_choices,
     find_line,
     find_lines,
+    find_table,
+    item_choices,
+    parse_table_form,
+    preview_of,
+    table_label,
+    table_problems,
+    table_summary,
+    table_text,
 )
 from .formatting import LogTurn, number, play_logged, result_rows, signed
 from .game import (
@@ -79,6 +92,7 @@ def create_app(
     templates.env.filters["number"] = number
     templates.env.filters["signed"] = signed
     templates.env.globals["zip"] = zip
+    templates.env.filters["summary"] = table_summary
     templates.env.globals["root"] = root_path
     # 全端末で共有する進行中のゲーム
     shared: dict[str, Game] = {}
@@ -292,101 +306,133 @@ def create_app(
             },
         )
 
-    def line_or_404(key: LineKey) -> Line:
-        line = find_line(definitions, key)
-        if line is None:
+    @app.get(
+        "/editor/dialogue/{character}/{command}/{outcome}/{rule}/{candidate}",
+        response_class=RedirectResponse,
+    )
+    def edit_line(
+        character: str, command: str, outcome: str, rule: str, candidate: str
+    ) -> RedirectResponse:
+        """#77 の候補ごとのURLを、台詞表の該当する候補の位置へ転送する。"""
+        key = LineKey(character, command, outcome, rule, candidate)
+        if find_line(definitions, key) is None:
             raise HTTPException(404, "台詞がありません")
-        return line
+        url = f"{root_path}/editor/dialogue/{key.anchor}"
+        return RedirectResponse(url, status_code=303)
 
-    def line_page(
+    def table_or_404(key: TableKey) -> TableText:
+        """台詞ファイルにある台詞表を入力欄の値にして返す。"""
+        table = find_table(definitions, key)
+        if table is None:
+            raise HTTPException(404, "台詞がありません")
+        return table_text(table)
+
+    def table_page(
         request: Request,
-        line: Line,
+        key: TableKey,
         *,
-        text: str,
+        table: TableText,
         version: int,
         message: str | None = None,
         saved: bool = False,
+        preview: Preview | None = None,
         latest: Draft | None = None,
-        draft_original: str | None = None,
+        original: TableText | None = None,
         status: int = 200,
     ) -> HTMLResponse:
-        """台詞の編集画面。HTMXの送信には入力欄の部分だけを返す。"""
+        """台詞表の編集画面。HTMXの送信には入力欄の部分だけを返す。
+
+        original は下書きを書き始めたときの元の台詞表で、今の台詞表と違うときだけ知らせる。
+        """
+        current = table_or_404(key)
         name = (
-            "editor_form.html"
+            "editor_table_form.html"
             if "HX-Request" in request.headers
-            else "editor_line.html"
+            else "editor_table.html"
         )
         return templates.TemplateResponse(
             request,
             name,
             {
-                "line": line,
-                "text": text,
+                "key": key,
+                "label": table_label(definitions, key),
+                "table": table,
+                "current": current,
+                "changed": original if original not in (None, current) else None,
                 "version": version,
                 "message": message,
                 "saved": saved,
+                "preview": preview,
                 "latest": latest,
-                "draft_original": draft_original,
+                "problems": table_problems(table),
+                "items": item_choices(),
+                "name": definitions.characters[key.character].profile.name,
+                "command": COMMANDS.get(key.command, key.command),
+                "outcome": OUTCOMES.get(key.outcome, key.outcome),
             },
             status_code=status,
         )
 
     @app.get(
-        "/editor/dialogue/{character}/{command}/{outcome}/{rule}/{candidate}",
+        "/editor/dialogue/{character}/{command}/{outcome}",
         response_class=HTMLResponse,
     )
-    def edit_line(
-        request: Request,
-        character: str,
-        command: str,
-        outcome: str,
-        rule: str,
-        candidate: str,
+    def edit_table(
+        request: Request, character: str, command: str, outcome: str
     ) -> HTMLResponse:
-        line = line_or_404(LineKey(character, command, outcome, rule, candidate))
-        draft = drafts.get(line.key)
+        key = TableKey(character, command, outcome)
+        current = table_or_404(key)
+        draft = drafts.get(key)
         saved = request.query_params.get("saved") == "1"
-        return line_page(
+        if draft is None:
+            table = drafts.legacy(key, current) or current
+            return table_page(request, key, table=table, version=0)
+        return table_page(
             request,
-            line,
-            text=draft.text if draft else line.text,
-            version=draft.version if draft else 0,
-            saved=saved and draft is not None,
-            draft_original=draft.original if draft else None,
+            key,
+            table=draft.table,
+            version=draft.version,
+            saved=saved,
+            original=draft.original,
         )
 
-    @app.post(
-        "/editor/dialogue/{character}/{command}/{outcome}/{rule}/{candidate}",
-        response_model=None,
-    )
-    async def save_line(
-        request: Request,
-        character: str,
-        command: str,
-        outcome: str,
-        rule: str,
-        candidate: str,
+    @app.post("/editor/dialogue/{character}/{command}/{outcome}", response_model=None)
+    async def post_table(
+        request: Request, character: str, command: str, outcome: str
     ) -> Response:
+        """「下書き保存」なら保存し、それ以外のボタンは操作を反映した入力欄を返す。"""
         if not _same_site(request):
             raise HTTPException(403, "外部のサイトからは保存できません")
-        line = line_or_404(LineKey(character, command, outcome, rule, candidate))
-        form = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
-        text = form.get("text", [""])[0]
+        key = TableKey(character, command, outcome)
+        current = table_or_404(key)
+        fields = parse_qs(
+            (await request.body()).decode("utf-8"), keep_blank_values=True
+        )
+        form = {name: values[0] for name, values in fields.items()}
         try:
-            version = int(form.get("version", [""])[0])
+            table = parse_table_form(form)
+            version = int(form.get("version", ""))
         except ValueError:
-            raise HTTPException(400, "版番号がありません") from None
-        try:
-            draft = await run_in_threadpool(
-                drafts.save, line.key, text, version, line.text
+            raise HTTPException(400, "入力欄の値を読めません") from None
+        op = form.get("op", "save")
+        if op != "save":
+            # プレビューも含め、ゲームの状態と下書きには触れずに入力欄を返す
+            return table_page(
+                request,
+                key,
+                table=apply_op(table, op),
+                version=version,
+                preview=preview_of(table, op),
             )
+        try:
+            draft = await run_in_threadpool(drafts.save, key, table, version, current)
         except StaleDraft as error:
             message = "保存できません：別の端末で先に保存されています。最新の下書きを確認してください"
             latest = error.latest
-            return line_page(
+            return table_page(
                 request,
-                line,
-                text=text,
+                key,
+                table=table,
                 version=latest.version if latest else 0,
                 message=message,
                 latest=latest,
@@ -396,18 +442,19 @@ def create_app(
             message = (
                 "保存できません：下書きを書き込めませんでした。もう一度保存してください"
             )
-            return line_page(
-                request, line, text=text, version=version, message=message, status=503
+            return table_page(
+                request, key, table=table, version=version, message=message, status=503
             )
         if "HX-Request" not in request.headers:
-            url = f"{root_path}/editor/dialogue/{line.key.path}?saved=1"
+            url = f"{root_path}/editor/dialogue/{key.path}?saved=1"
             return RedirectResponse(url, status_code=303)
-        return line_page(
+        return table_page(
             request,
-            line,
-            text=draft.text,
+            key,
+            table=draft.table,
             version=draft.version,
             saved=True,
+            original=draft.original,
         )
 
     @app.get("/title", response_class=HTMLResponse)

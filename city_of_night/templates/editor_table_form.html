@@ -1,0 +1,83 @@
+{# 台詞表の入力欄。HTMXの送信ではこの要素だけを差し替え、失敗時も入力を残す。
+   追加・削除・並べ替え・プレビューのボタンは入力欄全体を送り、操作を反映した入力欄を受け取る。
+   保存されるのは「下書き保存」だけ #}
+{% from "editor_summary.html" import summary %}
+{% macro op(value, text, name, disabled=false) %}<button type="submit" class="op" name="op" value="{{ value }}" id="op-{{ value | replace(':', '-') }}" aria-label="{{ name }}"{% if disabled %} disabled{% endif %}>{{ text }}</button>{% endmacro %}
+{% set action = root ~ "/editor/dialogue/" ~ key.path %}
+<form id="table-editor" class="table-editor" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="this" hx-swap="outerHTML">
+{# 入力欄でEnterを押したときに送られる既定のボタン。並べ替えなどの最初のボタンが押されないようにする #}
+<button type="submit" class="default-submit" name="op" value="save" tabindex="-1" aria-hidden="true">下書き保存</button>
+{% if saved %}<p class="message" role="status">下書きを保存しました</p>{% endif %}
+{% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
+{% if latest %}<section class="latest">
+<h2>最新の下書き（第{{ latest.version }}版）</h2>
+{{ summary(latest.table) }}
+</section>{% endif %}
+{% if preview %}{# セッション画面の口上欄とログの1行と同じ見た目で、指定した候補だけを見せる #}
+<section class="preview" aria-label="プレビュー" tabindex="-1">
+<h2>プレビュー</h2>
+<p class="preview-rule">{{ preview.label }}</p>
+<p class="preview-name">{{ name }}</p>
+<section class="dialogue">
+<h2>口上</h2>
+<p class="line">{{ preview.text }}</p>
+</section>
+<div class="log"><div class="entry action">
+<p class="command">{{ command }} {{ outcome }}</p>
+<p class="said">{{ preview.text }}</p>
+</div></div>
+</section>{% endif %}
+{% if problems %}<section class="problems-box">
+<h2>未完成の項目</h2>
+<p>下書きには保存できますが、ゲームに反映するには直してください。</p>
+<ul class="problems">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+</section>{% endif %}
+<p class="editor-hint">上の規則から順に判定し、最初に条件をすべて満たした規則の候補から1件を選びます。どれにも一致しなければ通常の台詞を使います。</p>
+<input type="hidden" name="version" value="{{ version }}">
+<input type="hidden" name="rules" value="{{ table.rules | length }}">
+{% for rule in table.rules %}{% set r = loop.index %}
+<fieldset class="rule" id="rule-{{ r }}">
+<legend>規則{{ r }}</legend>
+<p class="rule-actions">{{ op("up:" ~ r, "上へ", "規則" ~ r ~ "を上へ", loop.first) }}{{ op("down:" ~ r, "下へ", "規則" ~ r ~ "を下へ", loop.last) }}{{ op("remove-rule:" ~ r, "規則を削除", "規則" ~ r ~ "を削除") }}</p>
+<input type="hidden" name="rule-{{ r }}-conds" value="{{ rule.conditions | length }}">
+<h3>条件（すべて満たすと一致）</h3>
+{% for condition in rule.conditions %}{% set c = loop.index %}
+<div class="condition">
+<label class="condition-item">条件{{ c }}<select name="rule-{{ r }}-cond-{{ c }}-item" aria-label="規則{{ r }}・条件{{ c }}の判定項目"><option value=""{% if not condition.item %} selected{% endif %}>選んでください</option>{% for value, text in items.items() %}<option value="{{ value }}"{% if condition.item == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
+<label class="bound"><input name="rule-{{ r }}-cond-{{ c }}-min" type="text" inputmode="decimal" value="{{ condition.min }}" aria-label="規則{{ r }}・条件{{ c }}の以上">以上</label>
+<label class="bound"><input name="rule-{{ r }}-cond-{{ c }}-max" type="text" inputmode="decimal" value="{{ condition.max }}" aria-label="規則{{ r }}・条件{{ c }}の以下">以下</label>
+{{ op("remove-condition:" ~ r ~ ":" ~ c, "条件を削除", "規則" ~ r ~ "・条件" ~ c ~ "を削除") }}
+</div>
+{% else %}<p class="empty">条件なし（常に一致）</p>
+{% endfor %}
+<p>{{ op("add-condition:" ~ r, "条件を追加", "規則" ~ r ~ "に条件を追加") }}</p>
+<input type="hidden" name="rule-{{ r }}-lines" value="{{ rule.lines | length }}">
+<h3>候補（等確率で1件）</h3>
+{% for line in rule.lines %}{% set k = loop.index %}
+<div class="candidate">
+<label for="rule-{{ r }}-line-{{ k }}">規則{{ r }}・候補{{ k }}</label>
+<textarea id="rule-{{ r }}-line-{{ k }}" name="rule-{{ r }}-line-{{ k }}" rows="3">{{ line }}</textarea>
+<p class="candidate-actions">{{ op("preview:" ~ r ~ ":" ~ k, "プレビュー", "規則" ~ r ~ "・候補" ~ k ~ "をプレビュー") }}{{ op("remove-line:" ~ r ~ ":" ~ k, "候補を削除", "規則" ~ r ~ "・候補" ~ k ~ "を削除") }}</p>
+</div>
+{% endfor %}
+<p>{{ op("add-line:" ~ r, "候補を追加", "規則" ~ r ~ "に候補を追加") }}</p>
+</fieldset>
+{% endfor %}
+<p>{{ op("add-rule", "規則を追加", "規則を追加") }}</p>
+<fieldset class="rule" id="default">
+<legend>通常の台詞</legend>
+<input type="hidden" name="default-lines" value="{{ table.default | length }}">
+{% for line in table.default %}{% set k = loop.index %}
+<div class="candidate">
+<label for="default-line-{{ k }}">通常の台詞・候補{{ k }}</label>
+<textarea id="default-line-{{ k }}" name="default-line-{{ k }}" rows="3">{{ line }}</textarea>
+<p class="candidate-actions">{{ op("preview:default:" ~ k, "プレビュー", "通常の台詞・候補" ~ k ~ "をプレビュー") }}{{ op("remove-line:default:" ~ k, "候補を削除", "通常の台詞・候補" ~ k ~ "を削除") }}</p>
+</div>
+{% endfor %}
+<p>{{ op("add-line:default", "候補を追加", "通常の台詞に候補を追加") }}</p>
+</fieldset>
+<div class="save-bar">
+<p class="client-error message" role="alert" hidden></p>
+<button type="submit" name="op" value="save">下書き保存</button>
+</div>
+</form>

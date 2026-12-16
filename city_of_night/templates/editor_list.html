@@ -13,7 +13,7 @@
 </form>
 <p class="count">{{ lines | length }}件</p>
 <ul class="dialogue-list">
-{% for line in lines %}<li><a class="dialogue-item" href="{{ root }}/editor/dialogue/{{ line.key.path }}"><span>{{ line.label }}</span>{% if line.chosen %}<span class="chosen-mark">この値で選ばれる</span>{% endif %}{% if line.key in drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>
+{% for line in lines %}<li><a class="dialogue-item" href="{{ root }}/editor/dialogue/{{ line.key.anchor }}"><span>{{ line.label }}</span>{% if line.chosen %}<span class="chosen-mark">この値で選ばれる</span>{% endif %}{% if line.key.table in drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>
 {% endfor %}</ul>
 </main>
 {% endblock %}

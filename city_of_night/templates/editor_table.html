@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{% from "editor_summary.html" import summary %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>台詞の編集</h1>
+<p class="line-label">{{ label }}</p>
+{% if changed %}<section class="latest" role="note">
+<h2>元の台詞が変わっています</h2>
+<p>下書きを書き始めたときの元の台詞：</p>
+{{ summary(changed) }}
+<p>今の台詞は「元の台詞」を開いて確認してください。</p>
+</section>{% endif %}
+<details class="original">
+<summary>元の台詞</summary>
+{{ summary(current) }}
+</details>
+{% include "editor_table_form.html" %}
+<nav class="editor-nav">
+<a href="{{ root }}/editor/dialogue?character={{ key.character }}">台詞の一覧へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

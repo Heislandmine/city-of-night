@@ -619,7 +619,9 @@ nav {
 
 .filters select,
 .filters input,
-.line-editor textarea {
+.table-editor select,
+.table-editor input,
+.table-editor textarea {
   width: 100%;
   min-height: 2.75rem;
   border: 1px solid var(--border);
@@ -681,15 +683,144 @@ nav {
   overflow-wrap: anywhere;
 }
 
-.line-editor textarea {
+.table-editor textarea {
   display: block;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.25rem;
   padding: 0.5rem;
   resize: vertical;
 }
 
-.line-editor label {
+.table-editor input,
+.table-editor select {
+  padding: 0 0.5rem;
+}
+
+.table-editor h3 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 1rem;
+  font-weight: normal;
+}
+
+.table-editor .rule {
+  min-width: 0;
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border: 1px solid var(--border);
+}
+
+.table-editor legend {
+  padding: 0 0.25rem;
+}
+
+.table-editor .op {
+  min-height: 2.75rem;
+  margin: 0 0.5rem 0.25rem 0;
+}
+
+.rule-actions,
+.candidate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+/* 判定項目は1行を使い、以上・以下と削除ボタンは幅が足りなければ折り返す */
+.condition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px dashed var(--border);
+}
+
+.condition-item {
+  display: grid;
+  flex: 1 1 100%;
+}
+
+.bound {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.bound input {
+  width: 5em;
+}
+
+.candidate {
+  margin-bottom: 0.5rem;
+}
+
+.candidate label {
   display: block;
+}
+
+.editor-hint,
+.empty {
+  font-size: 0.875em;
+}
+
+.problems-box,
+.preview {
+  margin-bottom: 0.75rem;
+  padding: 0.5rem;
+  border: 1px solid var(--accent);
+}
+
+.problems {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.preview-rule,
+.preview-name {
+  margin: 0 0 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.preview .dialogue {
+  margin-bottom: 0.5rem;
+}
+
+.preview .said,
+.preview .command {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.table-summary {
+  margin: 0 0 0.5rem;
+}
+
+.table-summary dd {
+  margin: 0 0 0.25rem 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ソフトキーボードの表示中も保存ボタンに届くよう、画面下に留める */
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  padding: 0.5rem 0;
+  background: var(--background);
+  border-top: 1px solid var(--border);
+}
+
+.save-bar .message {
+  margin: 0 0 0.5rem;
+}
+
+.default-submit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
 }
 
 .latest {

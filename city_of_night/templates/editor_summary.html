@@ -1,0 +1,5 @@
+{# 台詞表を読むための表示。規則の見出しと候補を優先順に並べる #}
+{% macro summary(table) %}<dl class="table-summary">
+{% for heading, lines in table | summary %}<dt>{{ heading }}</dt>
+{% for line in lines %}<dd>{{ line }}</dd>{% else %}<dd>（候補なし）</dd>{% endfor %}
+{% endfor %}</dl>{% endmacro %}

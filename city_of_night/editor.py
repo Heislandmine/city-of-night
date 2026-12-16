@@ -1,11 +1,13 @@
 """制作者がWeb版から台詞を探し、下書きを書くための処理。"""
 
 import json
+import math
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 from . import write_json
 from .dialogue import ITEMS, Condition, LineTable
@@ -51,6 +53,16 @@ class LineKey:
             f"{self.character}/{self.command}/{self.outcome}"
             f"/{self.rule}/{self.candidate}"
         )
+
+    @property
+    def table(self) -> TableKey:
+        return TableKey(self.character, self.command, self.outcome)
+
+    @property
+    def anchor(self) -> str:
+        """台詞表の編集画面でこの候補の入力欄を指す「人物/コマンド/成否#入力欄」の表記。"""
+        field = "default" if self.rule == DEFAULT_RULE else f"rule-{self.rule}"
+        return f"{self.table.path}#{field}-line-{self.candidate}"
 
 
 @dataclass(frozen=True)
@@ -198,12 +210,296 @@ def find_line(definitions: Definitions, key: LineKey) -> Line | None:
 
 
 @dataclass(frozen=True)
-class Draft:
-    """書きかけの台詞。version は保存のたびに1ずつ増え、original は作成時の元の台詞。"""
+class TableKey:
+    """台詞表の位置。人物・コマンド・成否。"""
 
+    character: str
+    command: str
+    outcome: str
+
+    @property
+    def path(self) -> str:
+        """URLと下書きの記録に使う「人物/コマンド/成否」の表記。"""
+        return f"{self.character}/{self.command}/{self.outcome}"
+
+
+@dataclass(frozen=True)
+class DraftCondition:
+    """入力中の条件。以上・以下は入力した文字列のまま持つ。"""
+
+    item: str = ""
+    min: str = ""
+    max: str = ""
+
+
+@dataclass(frozen=True)
+class DraftRule:
+    conditions: tuple[DraftCondition, ...] = ()
+    lines: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TableText:
+    """入力中の台詞表。規則の優先順、各規則の条件と候補、通常の台詞の候補を持つ。"""
+
+    rules: tuple[DraftRule, ...]
+    default: tuple[str, ...]
+
+
+def table_text(table: LineTable) -> TableText:
+    """読み込み済みの台詞表を入力欄の値にする。"""
+    return TableText(
+        tuple(
+            DraftRule(
+                tuple(
+                    DraftCondition(
+                        c.item,
+                        "" if c.min is None else _number(c.min),
+                        "" if c.max is None else _number(c.max),
+                    )
+                    for c in rule.conditions
+                ),
+                rule.lines,
+            )
+            for rule in table.rules
+        ),
+        table.default,
+    )
+
+
+def find_table(definitions: Definitions, key: TableKey) -> LineTable | None:
+    """台詞ファイルにある台詞表なら返す。"""
+    return (
+        definitions.dialogues.get(key.character, {})
+        .get(key.command, {})
+        .get(key.outcome)
+    )
+
+
+def table_label(definitions: Definitions, key: TableKey) -> str:
+    """「アカリ・会話・成功」のような台詞表の表示。"""
+    return "・".join(
+        (
+            definitions.characters[key.character].profile.name,
+            COMMANDS.get(key.command, key.command),
+            OUTCOMES.get(key.outcome, key.outcome),
+        )
+    )
+
+
+# フォームで受け付ける規則・条件・候補の数の上限。値を偽った要求で処理が長引かないようにする
+MAX_ITEMS = 100
+
+
+class BadForm(ValueError):
+    """台詞表の入力欄の値として読めない。"""
+
+
+def _count(form: Mapping[str, str], name: str) -> int:
+    try:
+        count = int(form.get(name, "0"))
+    except ValueError:
+        raise BadForm(f"{name} が数ではありません") from None
+    if not 0 <= count <= MAX_ITEMS:
+        raise BadForm(f"{name} が範囲外です")
+    return count
+
+
+def _form_lines(form: Mapping[str, str], prefix: str) -> tuple[str, ...]:
+    return tuple(
+        form.get(f"{prefix}-line-{k}", "")
+        for k in range(1, _count(form, f"{prefix}-lines") + 1)
+    )
+
+
+def parse_table_form(form: Mapping[str, str]) -> TableText:
+    """編集画面の入力欄の値を台詞表にする。数の欄が読めなければ BadForm を送出する。"""
+    rules = []
+    for r in range(1, _count(form, "rules") + 1):
+        prefix = f"rule-{r}"
+        conditions = tuple(
+            DraftCondition(
+                form.get(f"{prefix}-cond-{c}-item", ""),
+                form.get(f"{prefix}-cond-{c}-min", "").strip(),
+                form.get(f"{prefix}-cond-{c}-max", "").strip(),
+            )
+            for c in range(1, _count(form, f"{prefix}-conds") + 1)
+        )
+        rules.append(DraftRule(conditions, _form_lines(form, prefix)))
+    return TableText(tuple(rules), _form_lines(form, "default"))
+
+
+def apply_op(table: TableText, op: str) -> TableText:
+    """編集画面のボタンの操作を台詞表に反映する。該当する位置がなければ変えない。"""
+    name, _, args = op.partition(":")
+    if name == "add-rule":
+        # 条件と候補を1件ずつ空欄で用意し、そのまま入力を始められるようにする
+        empty = DraftRule((DraftCondition(),), ("",))
+        return replace(table, rules=(*table.rules, empty))
+    target, _, sub = args.partition(":")
+    if target == "default":
+        if name == "add-line":
+            return replace(table, default=(*table.default, ""))
+        k = _position(sub, len(table.default))
+        if name == "remove-line" and k is not None:
+            return replace(table, default=_without(table.default, k))
+        return table
+    rules = list(table.rules)
+    r = _position(target, len(rules))
+    if r is None:
+        return table
+    rule = rules[r]
+    if name == "remove-rule":
+        del rules[r]
+    elif name == "remove-line":
+        k = _position(sub, len(rule.lines))
+        if k is not None:
+            rules[r] = replace(rule, lines=_without(rule.lines, k))
+    elif name == "remove-condition":
+        c = _position(sub, len(rule.conditions))
+        if c is not None:
+            rules[r] = replace(rule, conditions=_without(rule.conditions, c))
+    elif name == "add-line":
+        rules[r] = replace(rule, lines=(*rule.lines, ""))
+    elif name == "add-condition":
+        rules[r] = replace(rule, conditions=(*rule.conditions, DraftCondition()))
+    elif name == "up" and r > 0:
+        rules[r - 1], rules[r] = rules[r], rules[r - 1]
+    elif name == "down" and r < len(rules) - 1:
+        rules[r + 1], rules[r] = rules[r], rules[r + 1]
+    return replace(table, rules=tuple(rules))
+
+
+def _bound_value(text: str) -> float | None:
+    """以上・以下の入力欄の値。空欄なら None、有限の数値でなければ ValueError。"""
+    if not text:
+        return None
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(text)
+    return value
+
+
+def _condition_problems(n: int, condition: DraftCondition) -> Iterator[str]:
+    if condition.item not in ITEMS:
+        yield f"条件{n}の判定項目を選んでください"
+    bounds: dict[str, float | None] = {}
+    for name, text in (("以上", condition.min), ("以下", condition.max)):
+        try:
+            bounds[name] = _bound_value(text)
+        except ValueError:
+            yield f"条件{n}の{name}が数値ではありません"
+    if not condition.min and not condition.max:
+        yield f"条件{n}に以上か以下の数値がありません"
+    low, high = bounds.get("以上"), bounds.get("以下")
+    if low is not None and high is not None and low > high:
+        yield f"条件{n}の以上が以下より大きくなっています"
+
+
+def _line_problems(lines: tuple[str, ...]) -> Iterator[str]:
+    if not lines:
+        yield "候補がありません"
+    for k, line in enumerate(lines, start=1):
+        if not line.strip():
+            yield f"候補{k}が空です"
+
+
+def table_problems(table: TableText) -> list[str]:
+    """ゲームに反映できない理由を、規則の優先順に「規則2：候補がありません」の形で返す。"""
+    problems = []
+    for r, rule in enumerate(table.rules, start=1):
+        reasons = [
+            reason
+            for c, condition in enumerate(rule.conditions, start=1)
+            for reason in _condition_problems(c, condition)
+        ]
+        reasons.extend(_line_problems(rule.lines))
+        problems.extend(f"規則{r}：{reason}" for reason in reasons)
+    problems.extend(f"通常の台詞：{reason}" for reason in _line_problems(table.default))
+    return problems
+
+
+def _draft_condition_text(condition: DraftCondition) -> str:
+    if list(_condition_problems(1, condition)):
+        return "未完成の条件"
+    return condition_text(
+        Condition(
+            condition.item,
+            _bound_value(condition.min),
+            _bound_value(condition.max),
+        )
+    )
+
+
+@dataclass(frozen=True)
+class Preview:
+    """プレビューする候補。label は「規則1・候補2（開始時の好感度80以上）」の形。"""
+
+    label: str
     text: str
+
+
+def preview_of(table: TableText, op: str) -> Preview | None:
+    """「preview:規則:候補」の操作が指す候補を返す。位置がなければ None。"""
+    name, _, args = op.partition(":")
+    target, _, sub = args.partition(":")
+    if name != "preview":
+        return None
+    if target == "default":
+        k = _position(sub, len(table.default))
+        if k is None:
+            return None
+        return Preview(
+            f"通常の台詞・候補{k + 1}（どの規則にも一致しないとき）", table.default[k]
+        )
+    r = _position(target, len(table.rules))
+    if r is None:
+        return None
+    rule = table.rules[r]
+    k = _position(sub, len(rule.lines))
+    if k is None:
+        return None
+    conditions = "、".join(_draft_condition_text(c) for c in rule.conditions)
+    return Preview(
+        f"規則{r + 1}・候補{k + 1}（{conditions or '条件なし'}）", rule.lines[k]
+    )
+
+
+def table_summary(table: TableText) -> list[tuple[str, tuple[str, ...]]]:
+    """読むための表示。「規則1（開始時の好感度80以上）」などの見出しと候補の組を優先順に返す。"""
+    summary = []
+    for r, rule in enumerate(table.rules, start=1):
+        conditions = "、".join(_draft_condition_text(c) for c in rule.conditions)
+        summary.append((f"規則{r}（{conditions or '条件なし'}）", rule.lines))
+    summary.append(("通常の台詞", table.default))
+    return summary
+
+
+def _without[T](items: tuple[T, ...], index: int) -> tuple[T, ...]:
+    return items[:index] + items[index + 1 :]
+
+
+def _position(text: str, length: int) -> int | None:
+    """1から数えた位置を0からの添字にする。範囲外や数でなければ None。"""
+    try:
+        index = int(text) - 1
+    except ValueError:
+        return None
+    return index if 0 <= index < length else None
+
+
+def item_choices() -> dict[str, str]:
+    """条件の判定項目の選択欄に並べる値と表示。"""
+    return {item: VALUE_LABELS[item.replace(".", "_")] for item in ITEMS}
+
+
+@dataclass(frozen=True)
+class Draft:
+    """書きかけの台詞表。version は保存のたびに1ずつ増え、original は作成時の元の台詞表。"""
+
+    table: TableText
     version: int
-    original: str
+    original: TableText
 
 
 class StaleDraft(Exception):
@@ -215,9 +511,11 @@ class StaleDraft(Exception):
 
 
 class DraftStore:
-    """コンテンツディレクトリごとに分けて、台詞の下書きを draft_dir に保存する。
+    """コンテンツディレクトリごとに分けて、台詞表の下書きを draft_dir に保存する。
 
-    ゲームの定義、進行、保存枠とは別の場所に置き、読み込み対象にしない。
+    ゲームの定義、進行、保存枠とは別の場所に置き、読み込み対象にしない。人物ごとのファイルに
+    「人物/コマンド/成否」をキーとして台詞表を記録する。#77 の候補ごとの下書き
+    （「人物/コマンド/成否/規則/候補」のキー）も読み、台詞表を保存するときに取り除く。
     """
 
     def __init__(self, draft_dir: Path, content_dir: Path) -> None:
@@ -230,28 +528,50 @@ class DraftStore:
     def _path(self, character: str) -> Path:
         return self.directory / f"{character}.json"
 
-    def _read(self, character: str) -> dict[str, dict[str, object]]:
+    def _read(self, character: str) -> dict[str, dict[str, Any]]:
         path = self._path(character)
         if not path.is_file():
             return {}
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def get(self, key: LineKey) -> Draft | None:
+    def get(self, key: TableKey) -> Draft | None:
         row = self._read(key.character).get(key.path)
         return _draft(row) if row is not None else None
 
-    def keys(self, characters: Iterable[str]) -> set[LineKey]:
-        """下書きのある台詞の位置を返す。"""
+    def legacy(self, key: TableKey, current: TableText) -> TableText | None:
+        """候補ごとの旧形式の下書きを今の台詞表 current の同じ位置に入れて返す。
+
+        旧形式の下書きがなければ None。今の台詞表にない位置の下書きは使わない。
+        """
+        prefix = key.path + "/"
+        rows = {
+            path.removeprefix(prefix): row
+            for path, row in self._read(key.character).items()
+            if path.startswith(prefix)
+        }
+        if not rows:
+            return None
+        table = current
+        for position, row in rows.items():
+            rule, _, candidate = position.partition("/")
+            table = _replace_line(table, rule, candidate, row["text"])
+        return table
+
+    def keys(self, characters: Iterable[str]) -> set[TableKey]:
+        """下書き（旧形式を含む）のある台詞表の位置を返す。"""
         return {
-            LineKey(*path.split("/"))
+            TableKey(*path.split("/")[:3])
             for character in characters
             for path in self._read(character)
         }
 
-    def save(self, key: LineKey, text: str, version: int, original: str) -> Draft:
+    def save(
+        self, key: TableKey, table: TableText, version: int, original: TableText
+    ) -> Draft:
         """開いた時点の版 version が最新なら保存する。古ければ StaleDraft を送出する。
 
-        書き込みに失敗した場合は OSError を送出し、元の下書きを残す。
+        original は初回の保存で記録する元の台詞表。書き込みに失敗した場合は OSError を
+        送出し、元の下書きを残す。
         """
         with self._lock:
             rows = self._read(key.character)
@@ -259,19 +579,75 @@ class DraftStore:
             current = _draft(row) if row is not None else None
             if version != (current.version if current else 0):
                 raise StaleDraft(current)
-            draft = Draft(text, version + 1, current.original if current else original)
+            draft = Draft(table, version + 1, current.original if current else original)
+            prefix = key.path + "/"
+            rows = {
+                path: row for path, row in rows.items() if not path.startswith(prefix)
+            }
             rows[key.path] = {
-                "text": draft.text,
+                "table": _table_json(draft.table),
                 "version": draft.version,
-                "original": draft.original,
+                "original": _table_json(draft.original),
             }
             self.directory.mkdir(parents=True, exist_ok=True)
             write_json(self._path(key.character), rows)
             return draft
 
 
-def _draft(row: dict[str, object]) -> Draft:
-    text, version, original = row["text"], row["version"], row["original"]
-    assert isinstance(text, str) and isinstance(version, int)
-    assert isinstance(original, str)
-    return Draft(text, version, original)
+def _replace_line(table: TableText, rule: str, candidate: str, text: str) -> TableText:
+    """規則の順位（または default）と候補の順位が指す候補を text にする。なければ変えない。"""
+    if rule == DEFAULT_RULE:
+        k = _position(candidate, len(table.default))
+        if k is None:
+            return table
+        default = list(table.default)
+        default[k] = text
+        return replace(table, default=tuple(default))
+    r = _position(rule, len(table.rules))
+    if r is None:
+        return table
+    k = _position(candidate, len(table.rules[r].lines))
+    if k is None:
+        return table
+    rules = list(table.rules)
+    lines = list(rules[r].lines)
+    lines[k] = text
+    rules[r] = replace(rules[r], lines=tuple(lines))
+    return replace(table, rules=tuple(rules))
+
+
+def _table_json(table: TableText) -> dict[str, object]:
+    return {
+        "rules": [
+            {
+                "conditions": [
+                    {"item": c.item, "min": c.min, "max": c.max}
+                    for c in rule.conditions
+                ],
+                "lines": list(rule.lines),
+            }
+            for rule in table.rules
+        ],
+        "default": list(table.default),
+    }
+
+
+def _table_from_json(data: dict[str, Any]) -> TableText:
+    return TableText(
+        tuple(
+            DraftRule(
+                tuple(DraftCondition(**c) for c in rule["conditions"]),
+                tuple(rule["lines"]),
+            )
+            for rule in data["rules"]
+        ),
+        tuple(data["default"]),
+    )
+
+
+def _draft(row: dict[str, Any]) -> Draft:
+    return Draft(
+        _table_from_json(row["table"]),
+        row["version"],
+        _table_from_json(row["original"]),
+    )

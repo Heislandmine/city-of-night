@@ -45,8 +45,11 @@ def fresh_url(tmp_path: Path) -> Iterator[str]:
         yield url
 
 
+FIELD = "規則3・候補1"
+
+
 def _open_line(page: Page, url: str, touch: bool) -> None:
-    """タイトルから台詞の一覧に入り、絞り込んでアカリの会話成功の台詞を開く。"""
+    """タイトルから台詞の一覧に入り、絞り込んでアカリの会話成功の台詞表を開く。"""
     page.goto(f"{url}/title")
     _press(page.get_by_role("link", name="台詞の編集"), touch)
     page.get_by_label("人物").select_option(label="アカリ")
@@ -54,11 +57,17 @@ def _open_line(page: Page, url: str, touch: bool) -> None:
     page.get_by_label("成否").select_option(label="成功")
     _press(page.get_by_role("button", name="絞り込む"), touch)
     _press(page.get_by_role("link", name=LABEL), touch)
-    expect(page.get_by_label("台詞")).to_be_visible()
+    expect(page.get_by_label(FIELD, exact=True)).to_be_visible()
+
+
+def _op(page: Page, name: str, touch: bool) -> None:
+    """台詞表のボタンを押し、入力欄が差し替わるまで待つ。"""
+    with page.expect_response(lambda r: r.request.method == "POST"):
+        _press(page.get_by_role("button", name=name, exact=True), touch)
 
 
 @pytest.mark.parametrize("viewport", VIEWPORTS)
-def test_タイトルから台詞を絞り込んで下書き保存し再読み込み後も続きを書ける(
+def test_規則と候補を追加し並べ替えてプレビューし下書き保存すると再読み込み後も残る(
     browser: Browser, fresh_url: str, viewport
 ):
     size = VIEWPORTS[viewport]
@@ -69,13 +78,45 @@ def test_タイトルから台詞を絞り込んで下書き保存し再読み�
     try:
         _open_line(page, fresh_url, touch)
         _assert_fits(page, size["width"])
-        page.get_by_label("台詞").fill("「夜更けまで話していたいね」")
-        _press(page.get_by_role("button", name="下書き保存"), touch)
-        expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+
+        _op(page, "規則を追加", touch)
+        page.get_by_label("規則5・条件1の判定項目", exact=True).select_option(
+            label="好感度"
+        )
+        page.get_by_label("規則5・条件1の以上", exact=True).fill("90")
+        page.get_by_label("規則5・候補1", exact=True).fill(
+            "「夜更けまで話していたいね」"
+        )
+        _op(page, "規則5に候補を追加", touch)
+        page.get_by_label("規則5・候補2", exact=True).fill("「もう帰したくないな」")
+        for r in (5, 4, 3, 2):
+            _op(page, f"規則{r}を上へ", touch)
+        expect(page.get_by_label("規則1・条件1の以上", exact=True)).to_have_value("90")
+        expect(page.get_by_role("button", name="規則1を上へ")).to_be_disabled()
         _assert_fits(page, size["width"])
 
+        _op(page, "規則1・候補2をプレビュー", touch)
+        preview = page.get_by_role("region", name="プレビュー")
+        expect(preview).to_be_in_viewport()
+        expect(preview.locator(".dialogue .line")).to_have_text(
+            "「もう帰したくないな」"
+        )
+        expect(preview).to_contain_text("会話 成功")
+        _assert_fits(page, size["width"])
+
+        _press(page.get_by_role("button", name="下書き保存"), touch)
+        expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
         page.reload()
-        expect(page.get_by_label("台詞")).to_have_value("「夜更けまで話していたいね」")
+        expect(page.get_by_label("規則1・候補1", exact=True)).to_have_value(
+            "「夜更けまで話していたいね」"
+        )
+        expect(page.get_by_label("規則1・候補2", exact=True)).to_have_value(
+            "「もう帰したくないな」"
+        )
+        expect(page.get_by_label(FIELD.replace("3", "4"), exact=True)).to_have_value(
+            "「あなたと話すと、つい時間を忘れちゃうね」"
+        )
+        _assert_fits(page, size["width"])
         _press(page.get_by_role("link", name="台詞の一覧へ"), touch)
         expect(page.get_by_role("link", name=LABEL)).to_contain_text("下書きあり")
         assert problems == []
@@ -105,12 +146,14 @@ def test_保存の通信に失敗すると成功と表示せず入力を残す(
                 failure(route) if route.request.method == "POST" else route.continue_()
             ),
         )
-        page.get_by_label("台詞").fill("「送れなかった台詞」")
+        page.get_by_label(FIELD, exact=True).fill("「送れなかった台詞」")
         page.get_by_role("button", name="下書き保存").tap()
 
         expect(page.get_by_role("alert")).to_contain_text("保存できません")
         expect(page.get_by_text("下書きを保存しました")).to_have_count(0)
-        expect(page.get_by_label("台詞")).to_have_value("「送れなかった台詞」")
+        expect(page.get_by_label(FIELD, exact=True)).to_have_value(
+            "「送れなかった台詞」"
+        )
 
         page.unroute("**/editor/dialogue/akari/**")
         page.get_by_role("button", name="下書き保存").tap()
@@ -131,25 +174,31 @@ def test_PCで保存した後のスマホからの古い保存は拒否され入
         _open_line(pc_page, fresh_url, False)
         _open_line(phone_page, fresh_url, True)
 
-        pc_page.get_by_label("台詞").fill("「PCで書いた台詞」")
+        pc_page.get_by_label(FIELD, exact=True).fill("「PCで書いた台詞」")
         pc_page.get_by_role("button", name="下書き保存").click()
         expect(pc_page.get_by_role("status")).to_have_text("下書きを保存しました")
-        phone_page.get_by_label("台詞").fill("「スマホで書いた台詞」")
+        phone_page.get_by_label(FIELD, exact=True).fill("「スマホで書いた台詞」")
         phone_page.get_by_role("button", name="下書き保存").tap()
 
         expect(phone_page.get_by_role("alert")).to_contain_text(
             "別の端末で先に保存されています"
         )
-        expect(phone_page.get_by_label("台詞")).to_have_value("「スマホで書いた台詞」")
+        expect(phone_page.get_by_label(FIELD, exact=True)).to_have_value(
+            "「スマホで書いた台詞」"
+        )
         expect(phone_page.locator(".latest")).to_contain_text("「PCで書いた台詞」")
         pc_page.reload()
-        expect(pc_page.get_by_label("台詞")).to_have_value("「PCで書いた台詞」")
+        expect(pc_page.get_by_label(FIELD, exact=True)).to_have_value(
+            "「PCで書いた台詞」"
+        )
 
         # 最新版を確認した上で保存し直すと、スマホの入力で上書きできる
         phone_page.get_by_role("button", name="下書き保存").tap()
         expect(phone_page.get_by_role("status")).to_have_text("下書きを保存しました")
         pc_page.reload()
-        expect(pc_page.get_by_label("台詞")).to_have_value("「スマホで書いた台詞」")
+        expect(pc_page.get_by_label(FIELD, exact=True)).to_have_value(
+            "「スマホで書いた台詞」"
+        )
     finally:
         pc.close()
         phone.close()
