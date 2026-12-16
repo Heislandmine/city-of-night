@@ -267,7 +267,13 @@ def test_試作終了後の拠点のフッターには依頼一覧の入口を�
     _, footer = _split_footer(TestClient(create_app(tmp_path, SAMPLE)).get("/").text)
 
     assert "依頼一覧" not in _menu_entries(footer)
-    assert _menu_entries(footer) == ["保存とロード", "台詞の編集", "タイトルへ", "設定"]
+    assert _menu_entries(footer) == [
+        "保存とロード",
+        "台詞の編集",
+        "ゲームに反映",
+        "タイトルへ",
+        "設定",
+    ]
 
 
 def test_拠点で保存すると開いた保存枠の中身だけを結果に差し替える(tmp_path: Path):
