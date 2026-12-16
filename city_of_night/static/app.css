@@ -584,3 +584,114 @@ nav {
 .menu > details:not([open])::details-content {
   display: none;
 }
+
+/* 台詞の編集。スマートフォンの縦画面で横にはみ出さず、タッチしやすい大きさにする */
+.editor {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.editor h1,
+.editor h2 {
+  margin: 0 0 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 1.25rem;
+  font-weight: normal;
+}
+
+.editor h2 {
+  font-size: 1rem;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem 1rem;
+  align-items: end;
+}
+
+.filters p {
+  display: grid;
+  margin: 0;
+}
+
+.filters select,
+.line-editor textarea {
+  width: 100%;
+  min-height: 2.75rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.dialogue-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dialogue-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.draft-mark {
+  padding: 0 0.4rem;
+  border: 1px solid var(--accent);
+  font-size: 0.875em;
+}
+
+.line-label {
+  overflow-wrap: anywhere;
+}
+
+.original summary {
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.original p,
+.latest-text {
+  margin: 0 0 0.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.line-editor textarea {
+  display: block;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem;
+  resize: vertical;
+}
+
+.line-editor label {
+  display: block;
+}
+
+.latest {
+  margin-bottom: 0.75rem;
+  padding: 0.5rem;
+  border: 1px solid var(--accent);
+}
+
+.editor-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.editor-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}

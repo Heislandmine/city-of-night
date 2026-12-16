@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>台詞の編集</h1>
+<p class="line-label">{{ line.label }}</p>
+<details class="original">
+<summary>元の台詞</summary>
+<p>{{ line.text }}</p>
+</details>
+{% include "editor_form.html" %}
+<nav class="editor-nav">
+<a href="{{ root }}/editor/dialogue?character={{ line.key.character }}">台詞の一覧へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

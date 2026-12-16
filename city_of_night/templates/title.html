@@ -6,6 +6,7 @@
 <button type="submit">新規開始</button>
 </form>
 {% if playing %}<a href="{{ root }}/">拠点に戻る</a>{% endif %}
+<a href="{{ root }}/editor/dialogue">台詞の編集</a>
 {% with saving = false %}{% include "slots.html" %}{% endwith %}
 {% include "settings.html" %}
 </main>

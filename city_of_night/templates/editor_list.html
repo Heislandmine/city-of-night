@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% set filter_names = {"character": "人物", "command": "コマンド", "outcome": "成否", "affection": "好感度", "ability": "アビリティ"} %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>台詞の編集</h1>
+<form class="filters" method="get" action="{{ root }}/editor/dialogue">
+{% for name, label in filter_names.items() %}<p><label for="filter-{{ name }}">{{ label }}</label>
+<select id="filter-{{ name }}" name="{{ name }}"><option value="">すべて</option>{% for value, text in choices[name].items() %}<option value="{{ value }}"{% if conditions[name] == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></p>
+{% endfor %}<button type="submit">絞り込む</button>
+</form>
+<p class="count">{{ lines | length }}件</p>
+<ul class="dialogue-list">
+{% for line in lines %}<li><a class="dialogue-item" href="{{ root }}/editor/dialogue/{{ line.key.path }}"><span>{{ line.label }}</span>{% if line.key in drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>
+{% endfor %}</ul>
+</main>
+{% endblock %}

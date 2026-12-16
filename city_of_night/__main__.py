@@ -99,6 +99,12 @@ def main(argv: list[str] | None = None) -> None:
         "--save-dir", type=Path, default=Path("saves"), help="Web版の保存先"
     )
     parser.add_argument(
+        "--draft-dir",
+        type=Path,
+        default=Path("drafts"),
+        help="Web版の台詞の下書きの保存先（コンテンツごとに分けて保存する）",
+    )
+    parser.add_argument(
         "--root-path", default="", help="Web版の公開パスの接頭辞（例：/city-of-night）"
     )
     parser.add_argument(
@@ -120,7 +126,9 @@ def main(argv: list[str] | None = None) -> None:
         from .web import create_app
 
         uvicorn.run(
-            create_app(args.save_dir, content_dir, args.root_path),
+            create_app(
+                args.save_dir, content_dir, args.root_path, draft_dir=args.draft_dir
+            ),
             host=args.host,
             port=args.port,
         )
