@@ -1,3 +1,5 @@
+import json
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -11,6 +13,7 @@ from playwright.sync_api import (
     sync_playwright,
 )
 
+from .content import SAMPLE
 from .test_browser import (
     ENGINES,
     VIEWPORTS,
@@ -202,3 +205,46 @@ def test_PCで保存した後のスマホからの古い保存は拒否され入
     finally:
         pc.close()
         phone.close()
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_下書きを選んでゲームに反映すると反映済みに並び未完成の下書きは選べない(
+    browser: Browser, tmp_path: Path, viewport
+):
+    size = VIEWPORTS[viewport]
+    touch = size["touch"]
+    content = Path(shutil.copytree(SAMPLE, tmp_path / "content"))
+    with _serve(tmp_path, "--content-dir", str(content)) as url:
+        context = _new_context(browser, viewport)
+        page = context.new_page()
+        problems = _watch(page)
+        try:
+            _open_line(page, url, touch)
+            page.get_by_label("通常の台詞・候補1", exact=True).fill("「反映する台詞」")
+            _press(page.get_by_role("button", name="下書き保存"), touch)
+            expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+            page.goto(f"{url}/editor/dialogue/akari/kiss/success")
+            page.get_by_label("通常の台詞・候補1", exact=True).fill("")
+            _press(page.get_by_role("button", name="下書き保存"), touch)
+            expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+
+            page.goto(f"{url}/title")
+            _press(page.get_by_role("link", name="ゲームに反映"), touch)
+            expect(page.get_by_text("通常の台詞：候補1が空です")).to_be_visible()
+            expect(page.get_by_role("checkbox")).to_have_count(1)
+            _press(page.get_by_role("checkbox", name="アカリ・会話・成功"), touch)
+            _assert_fits(page, size["width"])
+            _press(page.get_by_role("button", name="選んだ下書きを反映"), touch)
+
+            expect(page.get_by_role("status")).to_contain_text("反映しました")
+            applied = page.get_by_role("region", name="反映済み（未公開）")
+            expect(applied).to_contain_text("アカリ・会話・成功")
+            expect(page.get_by_text("アカリ・キス・成功（未完成）")).to_be_visible()
+            _assert_fits(page, size["width"])
+            data = json.loads(
+                (content / "dialogue" / "akari.json").read_text(encoding="utf-8")
+            )
+            assert data["talk"]["success"]["default"] == ["「反映する台詞」"]
+            assert problems == []
+        finally:
+            context.close()

@@ -1,7 +1,9 @@
 import mimetypes
 import random
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -18,6 +20,7 @@ from .editor import (
     SELECT_FILTERS,
     VALUE_FILTERS,
     VALUE_LABELS,
+    ApplyRefused,
     Draft,
     DraftStore,
     LineKey,
@@ -25,6 +28,7 @@ from .editor import (
     StaleDraft,
     TableKey,
     TableText,
+    apply_drafts,
     apply_op,
     filter_choices,
     find_line,
@@ -100,6 +104,8 @@ def create_app(
     log: list[LogTurn] = []
     # 転送先の / で1回だけ表示する結果画面（テンプレート名と値）。サーバーに残さない
     pending: list[tuple[str, dict[str, object]]] = []
+    # セッション開始とゲームへの反映を混ぜないためのロック
+    game_lock = Lock()
     if has_save(save_dir):
         shared["game"] = load_game(
             save_dir, definitions=definitions, choose_line=choose_line
@@ -165,7 +171,8 @@ def create_app(
         if game is None:
             return RedirectResponse(root_path + "/", status_code=303)
         try:
-            game.start_session()
+            with game_lock:
+                game.start_session()
         except ValueError as error:
             return home_page(request, game, f"開始できません：{error}", 409)
         log.clear()
@@ -456,6 +463,103 @@ def create_app(
             saved=True,
             original=draft.original,
         )
+
+    def apply_page(
+        request: Request,
+        *,
+        message: str | None = None,
+        reasons: Sequence[str] = (),
+        applied: list[str] | None = None,
+        status: int = 200,
+    ) -> HTMLResponse:
+        """反映画面。下書きのある台詞表を、未完成の理由とともに並べる。"""
+        found = drafts.drafts(definitions.dialogues)
+        return templates.TemplateResponse(
+            request,
+            "editor_apply.html",
+            {
+                "drafts": [
+                    (
+                        key,
+                        table_label(definitions, key),
+                        draft,
+                        table_problems(draft.table),
+                    )
+                    for key, draft in found.items()
+                ],
+                "message": message,
+                "reasons": reasons,
+                "published": [
+                    (table_label(definitions, a.key), a.applied_at)
+                    for a in drafts.applied()
+                    if find_table(definitions, a.key) is not None
+                ],
+                "applied": applied,
+            },
+            status_code=status,
+        )
+
+    @app.get("/editor/apply", response_class=HTMLResponse)
+    def apply_form(request: Request) -> HTMLResponse:
+        return apply_page(request)
+
+    @app.post("/editor/apply", response_class=HTMLResponse)
+    async def apply(request: Request) -> HTMLResponse:
+        """選んだ台詞表の下書きを台詞ファイルに書き、ゲームの定義を読み直す。"""
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは反映できません")
+        fields = parse_qs(
+            (await request.body()).decode("utf-8"), keep_blank_values=True
+        )
+        try:
+            selected = {
+                TableKey(*path.split("/")): int(fields[f"version-{path}"][0])
+                for path in fields.get("table", [])
+            }
+        except KeyError, TypeError, ValueError:
+            raise HTTPException(400, "選んだ台詞表を読めません") from None
+        try:
+            before = await run_in_threadpool(apply_selected, selected)
+        except ApplyRefused as error:
+            return apply_page(
+                request, message=str(error), reasons=error.reasons, status=409
+            )
+        except OSError:
+            message = (
+                "反映できません：台詞ファイルを書き込めませんでした。"
+                "元の台詞と下書きはそのままです"
+            )
+            return apply_page(request, message=message, status=503)
+        labels = [table_label(definitions, key) for key in selected]
+        try:
+            await run_in_threadpool(
+                drafts.mark_applied, selected, before, datetime.now()
+            )
+        except OSError:
+            message = "反映済みの記録と下書きの整理に失敗しました。下書きは残っています"
+            return apply_page(request, message=message, applied=labels)
+        return apply_page(request, applied=labels)
+
+    def apply_selected(selected: dict[TableKey, int]) -> dict[TableKey, TableText]:
+        """共有ゲームの状態を確かめてから書き込み、定義を差し替える。反映前の台詞表を返す。
+
+        確認から差し替えまでの間に別端末でセッションが始まらないよう、開始と排他にする。
+        """
+        nonlocal definitions
+        with game_lock:
+            game = shared.get("game")
+            if game is not None and game.session is not None:
+                raise ApplyRefused("セッション中は反映できません")
+            new = apply_drafts(content_dir, definitions, drafts, selected)
+            before = {
+                key: table_text(table)
+                for key in selected
+                if (table := find_table(definitions, key)) is not None
+            }
+            definitions = new
+            if game is not None:
+                game.definitions = definitions
+            return before
 
     @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:

@@ -2,16 +2,24 @@
 
 import json
 import math
+import os
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
 from . import write_json
-from .dialogue import ITEMS, Condition, LineTable
-from .game import Definitions
+from .dialogue import (
+    ITEMS,
+    Condition,
+    DialogueFormatError,
+    LineTable,
+    parse_dialogue,
+)
+from .game import Definitions, load_definitions
 
 COMMANDS = {"talk": "会話", "kiss": "キス"}
 OUTCOMES = {"success": "成功", "failure": "失敗"}
@@ -502,6 +510,14 @@ class Draft:
     original: TableText
 
 
+@dataclass(frozen=True)
+class Applied:
+    """反映済みで未公開の台詞表。applied_at は最後に反映した日時（ISO 8601）。"""
+
+    key: TableKey
+    applied_at: str
+
+
 class StaleDraft(Exception):
     """開いた後に別の端末で下書きが保存されていた。latest は最新の下書き。"""
 
@@ -564,6 +580,73 @@ class DraftStore:
             for character in characters
             for path in self._read(character)
         }
+
+    def drafts(self, characters: Iterable[str]) -> dict[TableKey, Draft]:
+        """台詞表の下書きを位置ごとに返す。候補ごとの旧形式の下書きは含めない。"""
+        return {
+            TableKey(*path.split("/")): _draft(row)
+            for character in characters
+            for path, row in self._read(character).items()
+            if path.count("/") == 2
+        }
+
+    @property
+    def _applied_path(self) -> Path:
+        return self.directory.parent / "applied.json"
+
+    def mark_applied(
+        self,
+        versions: Mapping[TableKey, int],
+        before: Mapping[TableKey, TableText],
+        when: datetime,
+    ) -> None:
+        """反映した台詞表を反映済み（未公開）として記録し、その下書きを取り除く。
+
+        記録には反映前後の台詞表を残す。下書きは反映した版のままなら取り除き、反映の後に
+        別の端末で保存された新しい版は残す。
+        """
+        with self._lock:
+            by_character: dict[str, dict[str, int]] = {}
+            for key, version in versions.items():
+                by_character.setdefault(key.character, {})[key.path] = version
+            rows = {character: self._read(character) for character in by_character}
+            records = self._read_applied()
+            for key in versions:
+                records.append(
+                    {
+                        "table": key.path,
+                        "applied_at": when.isoformat(timespec="seconds"),
+                        "before": _table_json(before[key]),
+                        "after": rows[key.character][key.path]["table"],
+                    }
+                )
+            self.directory.parent.mkdir(parents=True, exist_ok=True)
+            write_json(self._applied_path, records)
+            for character, applied in by_character.items():
+                write_json(
+                    self._path(character),
+                    {
+                        path: row
+                        for path, row in rows[character].items()
+                        if applied.get(path) != row.get("version")
+                    },
+                )
+
+    def _read_applied(self) -> list[dict[str, Any]]:
+        if not self._applied_path.is_file():
+            return []
+        return json.loads(self._applied_path.read_text(encoding="utf-8"))
+
+    def applied(self) -> list[Applied]:
+        """反映済み（未公開）の台詞表を、最後に反映した日時の新しい順に返す。"""
+        latest: dict[str, str] = {}
+        for record in self._read_applied():
+            latest[record["table"]] = record["applied_at"]
+        return sorted(
+            (Applied(TableKey(*path.split("/")), at) for path, at in latest.items()),
+            key=lambda applied: applied.applied_at,
+            reverse=True,
+        )
 
     def save(
         self, key: TableKey, table: TableText, version: int, original: TableText
@@ -630,6 +713,128 @@ def _table_json(table: TableText) -> dict[str, object]:
         ],
         "default": list(table.default),
     }
+
+
+def _content_bound(text: str) -> int | float:
+    value = float(text)
+    return int(value) if value.is_integer() else value
+
+
+def content_table(table: TableText) -> dict[str, object]:
+    """完成した台詞表を、台詞ファイルの規則と通常の台詞の形式にする。"""
+    return {
+        "rules": [
+            {
+                "conditions": [
+                    {"item": c.item}
+                    | ({"min": _content_bound(c.min)} if c.min else {})
+                    | ({"max": _content_bound(c.max)} if c.max else {})
+                    for c in rule.conditions
+                ],
+                "lines": list(rule.lines),
+            }
+            for rule in table.rules
+        ],
+        "default": list(table.default),
+    }
+
+
+def write_content_json(path: Path, data: object) -> None:
+    """コンテンツのファイルを、読みやすいようインデント2と末尾の改行で置き換える。"""
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        temporary.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class ApplyRefused(Exception):
+    """ゲームに反映できない。reasons は「アカリ・会話・成功：候補1が空です」の形の理由。"""
+
+    def __init__(self, *reasons: str) -> None:
+        super().__init__("反映できません")
+        self.reasons = reasons
+
+
+def apply_drafts(
+    content_dir: Path,
+    definitions: Definitions,
+    drafts: DraftStore,
+    selected: Mapping[TableKey, int],
+) -> Definitions:
+    """選んだ台詞表の下書きを台詞ファイルに書き、読み直した定義を返す。下書きは消さない。
+
+    selected は選んだ台詞表と、反映画面を開いた時点の下書きの版。1件でも反映できない
+    下書きがあれば何も書かずに ApplyRefused を送出する。台詞ファイルのその台詞表が
+    下書きを書き始めたときから変わっていれば反映できない。
+    """
+    unknown = [key for key in selected if find_table(definitions, key) is None]
+    if unknown:
+        raise ApplyRefused(*(f"{key.path}：台詞がありません" for key in unknown))
+    found = drafts.drafts({key.character for key in selected})
+    files = {
+        key.character: _dialogue_path(content_dir, key.character) for key in selected
+    }
+    originals = {character: path.read_bytes() for character, path in files.items()}
+    data = {character: json.loads(raw) for character, raw in originals.items()}
+    reasons = [
+        f"{table_label(definitions, key)}：{reason}"
+        for key, version in selected.items()
+        for reason in _apply_problems(
+            found.get(key), version, data[key.character][key.command][key.outcome]
+        )
+    ]
+    if reasons:
+        raise ApplyRefused(*reasons)
+    for key in selected:
+        table = content_table(found[key].table)
+        data[key.character][key.command][key.outcome] = table
+    written: list[str] = []
+    try:
+        for character, path in files.items():
+            write_content_json(path, data[character])
+            written.append(character)
+        return load_definitions(content_dir)
+    except BaseException:
+        # 書き込んだファイルを元に戻し、元の定義で遊べる状態を保つ
+        for character in written:
+            _restore(files[character], originals[character])
+        raise
+
+
+def _restore(path: Path, raw: bytes) -> None:
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        temporary.write_bytes(raw)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _dialogue_path(content_dir: Path, character: str) -> Path:
+    return content_dir / "dialogue" / f"{character}.json"
+
+
+def _apply_problems(draft: Draft | None, version: int, current: object) -> list[str]:
+    """反映できない理由。current は台詞ファイルにある今の台詞表のJSON。"""
+    if draft is None:
+        return ["下書きがありません"]
+    if draft.version != version:
+        return ["開いた後に下書きが保存されています。もう一度確認してください"]
+    if _file_table(current) != draft.original:
+        return ["元の台詞が変わっています。下書きを開いて確認してください"]
+    return table_problems(draft.table)
+
+
+def _file_table(data: object) -> TableText | None:
+    """台詞ファイルの台詞表のJSONを入力欄の値にする。読めなければ None。"""
+    try:
+        return table_text(parse_dialogue({"_": {"_": data}})["_"]["_"])
+    except DialogueFormatError:
+        return None
 
 
 def _table_from_json(data: dict[str, Any]) -> TableText:
