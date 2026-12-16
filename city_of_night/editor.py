@@ -12,6 +12,16 @@ from threading import Lock
 from typing import Any
 
 from . import write_json
+from .character_editor import (
+    NEW_CHARACTER,
+    CharacterText,
+    character_from_json,
+    character_json,
+    character_problems,
+    content_character,
+    file_character,
+    id_problems,
+)
 from .dialogue import (
     ITEMS,
     Condition,
@@ -25,6 +35,8 @@ COMMANDS = {"talk": "会話", "kiss": "キス"}
 OUTCOMES = {"success": "成功", "failure": "失敗"}
 # 規則の位置で、どの規則にも一致しないときの通常の台詞を表す値
 DEFAULT_RULE = "default"
+# 人物ごとにゲームが使う台詞表（コマンド・成否）。会話は失敗しない
+REQUIRED_TABLES = (("talk", "success"), ("kiss", "success"), ("kiss", "failure"))
 
 
 def _item_name(item: str) -> str:
@@ -252,6 +264,10 @@ class TableText:
 
     rules: tuple[DraftRule, ...]
     default: tuple[str, ...]
+
+
+# 新しい人物の台詞表のひな形。通常の台詞の空の候補1件だけを持つ
+TEMPLATE_TABLE = TableText((), ("",))
 
 
 def table_text(table: LineTable) -> TableText:
@@ -518,10 +534,35 @@ class Applied:
     applied_at: str
 
 
+@dataclass(frozen=True)
+class CharacterDraft:
+    """書きかけのキャラクター。original は作成時の元の定義で、新しい人物では None。"""
+
+    character: CharacterText
+    version: int
+    original: CharacterText | None
+
+
+class IdRefused(ValueError):
+    """新しい人物のIDとして使えない。reasons は id_problems の理由。"""
+
+    def __init__(self, reasons: list[str]) -> None:
+        super().__init__("このIDでは作れません")
+        self.reasons = reasons
+
+
 class StaleDraft(Exception):
     """開いた後に別の端末で下書きが保存されていた。latest は最新の下書き。"""
 
     def __init__(self, latest: Draft | None) -> None:
+        super().__init__("別の端末で先に保存されています")
+        self.latest = latest
+
+
+class StaleCharacterDraft(Exception):
+    """開いた後に別の端末で人物の下書きが保存されていた。latest は最新の下書き。"""
+
+    def __init__(self, latest: CharacterDraft | None) -> None:
         super().__init__("別の端末で先に保存されています")
         self.latest = latest
 
@@ -537,7 +578,8 @@ class DraftStore:
     def __init__(self, draft_dir: Path, content_dir: Path) -> None:
         resolved = content_dir.resolve()
         digest = sha256(str(resolved).encode("utf-8")).hexdigest()[:8]
-        self.directory = draft_dir / f"{resolved.name}-{digest}" / "dialogue"
+        self.root = draft_dir / f"{resolved.name}-{digest}"
+        self.directory = self.root / "dialogue"
         # 版の照合から置き換えまでを、同時に届いた保存と混ぜない
         self._lock = Lock()
 
@@ -599,12 +641,16 @@ class DraftStore:
         versions: Mapping[TableKey, int],
         before: Mapping[TableKey, TableText],
         when: datetime,
+        characters: Mapping[str, int] | None = None,
+        characters_before: Mapping[str, CharacterText | None] | None = None,
     ) -> None:
-        """反映した台詞表を反映済み（未公開）として記録し、その下書きを取り除く。
+        """反映した台詞表と人物を反映済み（未公開）として記録し、その下書きを取り除く。
 
-        記録には反映前後の台詞表を残す。下書きは反映した版のままなら取り除き、反映の後に
-        別の端末で保存された新しい版は残す。
+        記録には反映前後の内容を残す（新しい人物の反映前は None）。下書きは反映した版の
+        ままなら取り除き、反映の後に別の端末で保存された新しい版は残す。
         """
+        characters = characters or {}
+        characters_before = characters_before or {}
         with self._lock:
             by_character: dict[str, dict[str, int]] = {}
             for key, version in versions.items():
@@ -616,12 +662,31 @@ class DraftStore:
                     {
                         "table": key.path,
                         "applied_at": when.isoformat(timespec="seconds"),
-                        "before": _table_json(before[key]),
+                        "before": _table_json(before[key]) if key in before else None,
                         "after": rows[key.character][key.path]["table"],
+                    }
+                )
+            character_drafts = {c: self.character(c) for c in characters}
+            for character in characters:
+                draft = character_drafts[character]
+                assert draft is not None
+                before_character = characters_before.get(character)
+                records.append(
+                    {
+                        "character": character,
+                        "applied_at": when.isoformat(timespec="seconds"),
+                        "before": None
+                        if before_character is None
+                        else character_json(before_character),
+                        "after": character_json(draft.character),
                     }
                 )
             self.directory.parent.mkdir(parents=True, exist_ok=True)
             write_json(self._applied_path, records)
+            for character, version in characters.items():
+                draft = character_drafts[character]
+                if draft is not None and draft.version == version:
+                    self._character_path(character).unlink(missing_ok=True)
             for character, applied in by_character.items():
                 write_json(
                     self._path(character),
@@ -641,12 +706,21 @@ class DraftStore:
         """反映済み（未公開）の台詞表を、最後に反映した日時の新しい順に返す。"""
         latest: dict[str, str] = {}
         for record in self._read_applied():
-            latest[record["table"]] = record["applied_at"]
+            if "table" in record:
+                latest[record["table"]] = record["applied_at"]
         return sorted(
             (Applied(TableKey(*path.split("/")), at) for path, at in latest.items()),
             key=lambda applied: applied.applied_at,
             reverse=True,
         )
+
+    def applied_characters(self) -> list[tuple[str, str]]:
+        """反映済み（未公開）の人物のIDと最後に反映した日時を、新しい順に返す。"""
+        latest: dict[str, str] = {}
+        for record in self._read_applied():
+            if "character" in record:
+                latest[record["character"]] = record["applied_at"]
+        return sorted(latest.items(), key=lambda item: item[1], reverse=True)
 
     def save(
         self, key: TableKey, table: TableText, version: int, original: TableText
@@ -657,24 +731,110 @@ class DraftStore:
         送出し、元の下書きを残す。
         """
         with self._lock:
-            rows = self._read(key.character)
-            row = rows.get(key.path)
-            current = _draft(row) if row is not None else None
-            if version != (current.version if current else 0):
-                raise StaleDraft(current)
-            draft = Draft(table, version + 1, current.original if current else original)
-            prefix = key.path + "/"
-            rows = {
-                path: row for path, row in rows.items() if not path.startswith(prefix)
-            }
-            rows[key.path] = {
-                "table": _table_json(draft.table),
+            return self._save(key, table, version, original)
+
+    def _save(
+        self, key: TableKey, table: TableText, version: int, original: TableText
+    ) -> Draft:
+        rows = self._read(key.character)
+        row = rows.get(key.path)
+        current = _draft(row) if row is not None else None
+        if version != (current.version if current else 0):
+            raise StaleDraft(current)
+        draft = Draft(table, version + 1, current.original if current else original)
+        prefix = key.path + "/"
+        rows = {path: row for path, row in rows.items() if not path.startswith(prefix)}
+        rows[key.path] = {
+            "table": _table_json(draft.table),
+            "version": draft.version,
+            "original": _table_json(draft.original),
+        }
+        self.directory.mkdir(parents=True, exist_ok=True)
+        write_json(self._path(key.character), rows)
+        return draft
+
+    def _character_path(self, character: str) -> Path:
+        return self.root / "characters" / f"{character}.json"
+
+    def character(self, character: str) -> CharacterDraft | None:
+        path = self._character_path(character)
+        if not path.is_file():
+            return None
+        return _character_draft(json.loads(path.read_text(encoding="utf-8")))
+
+    def save_character(
+        self,
+        character: str,
+        text: CharacterText,
+        version: int,
+        original: CharacterText | None,
+    ) -> CharacterDraft:
+        """開いた時点の版 version が最新ならキャラクターの下書きを保存する。
+
+        古ければ StaleCharacterDraft を送出する。original は初回の保存で記録する元の定義。
+        """
+        with self._lock:
+            return self._save_character(character, text, version, original)
+
+    def _save_character(
+        self,
+        character: str,
+        text: CharacterText,
+        version: int,
+        original: CharacterText | None,
+    ) -> CharacterDraft:
+        current = self.character(character)
+        if version != (current.version if current else 0):
+            raise StaleCharacterDraft(current)
+        draft = CharacterDraft(
+            text, version + 1, current.original if current else original
+        )
+        path = self._character_path(character)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(
+            path,
+            {
+                "character": character_json(draft.character),
                 "version": draft.version,
-                "original": _table_json(draft.original),
-            }
-            self.directory.mkdir(parents=True, exist_ok=True)
-            write_json(self._path(key.character), rows)
-            return draft
+                "original": None
+                if draft.original is None
+                else character_json(draft.original),
+            },
+        )
+        return draft
+
+    def character_ids(self) -> list[str]:
+        """下書きのある人物のIDを名前順に返す。"""
+        directory = self.root / "characters"
+        if not directory.is_dir():
+            return []
+        return sorted(path.stem for path in directory.glob("*.json"))
+
+    def create_character(
+        self, character: str, registered: Iterable[str]
+    ) -> CharacterDraft:
+        """新しい人物の下書き（初期値入り）と、必要な台詞表のひな形の下書きを作る。
+
+        registered は登録済みの人物のID。下書きのある人物とも重ならないIDでなければ
+        IdRefused を送出し、何も作らない。
+        """
+        with self._lock:
+            reasons = id_problems(character, {*registered, *self.character_ids()})
+            if reasons:
+                raise IdRefused(reasons)
+            for command, outcome in REQUIRED_TABLES:
+                key = TableKey(character, command, outcome)
+                self._save(key, TEMPLATE_TABLE, 0, TEMPLATE_TABLE)
+            return self._save_character(character, NEW_CHARACTER, 0, None)
+
+
+def _character_draft(row: dict[str, Any]) -> CharacterDraft:
+    original = row["original"]
+    return CharacterDraft(
+        character_from_json(row["character"]),
+        row["version"],
+        None if original is None else character_from_json(original),
+    )
 
 
 def _replace_line(table: TableText, rule: str, candidate: str, text: str) -> TableText:
@@ -759,50 +919,152 @@ class ApplyRefused(Exception):
         self.reasons = reasons
 
 
+def _character_name(
+    definitions: Definitions, drafts: DraftStore, character: str
+) -> str:
+    definition = definitions.characters.get(character)
+    if definition is not None:
+        return definition.profile.name
+    draft = drafts.character(character)
+    return (draft.character.name.strip() if draft else "") or character
+
+
+def _label(definitions: Definitions, drafts: DraftStore, key: TableKey) -> str:
+    return "・".join(
+        (
+            _character_name(definitions, drafts, key.character),
+            COMMANDS.get(key.command, key.command),
+            OUTCOMES.get(key.outcome, key.outcome),
+        )
+    )
+
+
 def apply_drafts(
     content_dir: Path,
     definitions: Definitions,
     drafts: DraftStore,
     selected: Mapping[TableKey, int],
+    characters: Mapping[str, int] | None = None,
 ) -> Definitions:
-    """選んだ台詞表の下書きを台詞ファイルに書き、読み直した定義を返す。下書きは消さない。
+    """選んだ下書きをコンテンツのファイルに書き、読み直した定義を返す。下書きは消さない。
 
-    selected は選んだ台詞表と、反映画面を開いた時点の下書きの版。1件でも反映できない
-    下書きがあれば何も書かずに ApplyRefused を送出する。台詞ファイルのその台詞表が
+    selected は選んだ台詞表、characters は選んだ人物と、それぞれ反映画面を開いた時点の
+    下書きの版。新しい人物は必要な台詞表をすべて selected に含める。1件でも反映できない
+    下書きがあれば何も書かずに ApplyRefused を送出する。台詞や人物のファイルの内容が
     下書きを書き始めたときから変わっていれば反映できない。
     """
-    unknown = [key for key in selected if find_table(definitions, key) is None]
-    if unknown:
-        raise ApplyRefused(*(f"{key.path}：台詞がありません" for key in unknown))
+    characters = characters or {}
+    new = {c for c in characters if c not in definitions.characters}
+    drafted = set(drafts.character_ids())
+    reasons = []
+    for key in selected:
+        if find_table(definitions, key) is not None:
+            continue
+        required = (key.command, key.outcome) in REQUIRED_TABLES
+        if required and key.character in new:
+            continue
+        if required and key.character in drafted - set(definitions.characters):
+            label = _label(definitions, drafts, key)
+            reasons.append(f"{label}：新しい人物と一緒に選んでください")
+        else:
+            reasons.append(f"{key.path}：台詞がありません")
+    reasons.extend(
+        f"{_label(definitions, drafts, key)}：新しい人物と一緒に選んでください"
+        for character in new
+        for key in (TableKey(character, c, o) for c, o in REQUIRED_TABLES)
+        if key not in selected
+    )
+    if reasons:
+        raise ApplyRefused(*reasons)
     found = drafts.drafts({key.character for key in selected})
-    files = {
+    dialogue_files = {
         key.character: _dialogue_path(content_dir, key.character) for key in selected
     }
-    originals = {character: path.read_bytes() for character, path in files.items()}
-    data = {character: json.loads(raw) for character, raw in originals.items()}
-    reasons = [
-        f"{table_label(definitions, key)}：{reason}"
-        for key, version in selected.items()
-        for reason in _apply_problems(
-            found.get(key), version, data[key.character][key.command][key.outcome]
+    character_files = {
+        character: _character_path(content_dir, character) for character in characters
+    }
+    originals = {
+        path: path.read_bytes() if path.is_file() else None
+        for path in (*dialogue_files.values(), *character_files.values())
+    }
+    dialogue_data = {
+        character: json.loads(originals[path] or b"{}")
+        for character, path in dialogue_files.items()
+    }
+    character_data = {
+        character: json.loads(raw) if (raw := originals[path]) is not None else None
+        for character, path in character_files.items()
+    }
+    for key, version in selected.items():
+        current = (
+            content_table(TEMPLATE_TABLE)
+            if key.character in new
+            else dialogue_data[key.character][key.command][key.outcome]
         )
-    ]
+        reasons.extend(
+            f"{_label(definitions, drafts, key)}：{reason}"
+            for reason in _apply_problems(found.get(key), version, current)
+        )
+    character_drafts = {c: drafts.character(c) for c in characters}
+    for character, version in characters.items():
+        name = _character_name(definitions, drafts, character)
+        reasons.extend(
+            f"キャラクター：{name}：{reason}"
+            for reason in _character_apply_problems(
+                character_drafts[character],
+                version,
+                character_data[character],
+                character in new,
+            )
+        )
     if reasons:
         raise ApplyRefused(*reasons)
     for key in selected:
         table = content_table(found[key].table)
-        data[key.character][key.command][key.outcome] = table
-    written: list[str] = []
+        dialogue_data[key.character].setdefault(key.command, {})[key.outcome] = table
+    contents: dict[Path, object] = {
+        path: dialogue_data[character] for character, path in dialogue_files.items()
+    }
+    for character, path in character_files.items():
+        draft = character_drafts[character]
+        assert draft is not None
+        contents[path] = content_character(draft.character, character_data[character])
+    written: list[Path] = []
     try:
-        for character, path in files.items():
-            write_content_json(path, data[character])
-            written.append(character)
+        for path, data in contents.items():
+            # 人物と台詞の両方が揃ってから読み込まれるよう、新しい人物は台詞を先に書く
+            write_content_json(path, data)
+            written.append(path)
         return load_definitions(content_dir)
     except BaseException:
-        # 書き込んだファイルを元に戻し、元の定義で遊べる状態を保つ
-        for character in written:
-            _restore(files[character], originals[character])
+        # 書き込んだファイルを元に戻し（新しいファイルは消し）、元の定義で遊べる状態を保つ
+        for path in written:
+            raw = originals[path]
+            if raw is None:
+                path.unlink(missing_ok=True)
+            else:
+                _restore(path, raw)
         raise
+
+
+def _character_path(content_dir: Path, character: str) -> Path:
+    return content_dir / "characters" / f"{character}.json"
+
+
+def _character_apply_problems(
+    draft: CharacterDraft | None, version: int, current: object, new: bool
+) -> list[str]:
+    """人物を反映できない理由。current は人物ファイルの今の内容（なければ None）。"""
+    if draft is None:
+        return ["下書きがありません"]
+    if draft.version != version:
+        return ["開いた後に下書きが保存されています。もう一度確認してください"]
+    if new:
+        if current is not None:
+            return ["同じIDの人物がすでにあります"]
+    elif file_character(current) != draft.original:
+        return ["元の定義が変わっています。下書きを開いて確認してください"]
+    return character_problems(draft.character)
 
 
 def _restore(path: Path, raw: bytes) -> None:

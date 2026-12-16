@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>キャラクターの編集</h1>
+<p class="line-label">{{ label }}</p>
+{% include "editor_character_form.html" %}
+<section class="required-tables" aria-label="必要な台詞">
+<h2>必要な台詞</h2>
+<p class="editor-hint">ゲームで使うには次の台詞表がすべて必要です。新しい人物は、人物と台詞表がすべて完成すると一緒に反映できます。</p>
+<ul class="apply-list">
+{% for key, state in tables %}<li><a href="{{ root }}/editor/dialogue/{{ key.path }}">{{ commands[key.command] }}・{{ outcomes[key.outcome] }}</a> <span class="table-state">{{ state }}</span></li>
+{% endfor %}</ul>
+</section>
+<nav class="editor-nav">
+<a href="{{ root }}/editor/characters">キャラクターの一覧へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

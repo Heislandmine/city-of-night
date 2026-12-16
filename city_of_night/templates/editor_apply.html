@@ -12,6 +12,17 @@
 </section>{% endif %}
 <p class="editor-hint">完成した下書きを選んで、選択中のコンテンツに書き込みます。選ばなかった下書きと未完成の下書きは残ります。セッション中は反映できません。</p>
 <form method="post" action="{{ root }}/editor/apply">
+{% if characters %}<ul class="apply-list">
+{% for character_id, label, draft, problems, tables in characters %}<li>
+{% if problems %}<p class="apply-incomplete">{{ label }}（未完成）</p>
+<ul class="problems">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+{% else %}<label class="apply-choice"><input type="checkbox" name="character" value="{{ character_id }}"><span>{{ label }}</span></label>{% endif %}
+<input type="hidden" name="character-version-{{ character_id }}" value="{{ draft.version }}">
+{% if tables %}<p class="editor-hint">新しい人物は次の台詞と一緒に反映します：{% for key, table in tables %}{{ commands[key.command] }}・{{ outcomes[key.outcome] }}{% if not loop.last %}、{% endif %}{% endfor %}</p>
+{% for key, table in tables %}<input type="hidden" name="version-{{ key.path }}" value="{{ table.version }}">
+{% endfor %}{% endif %}
+</li>
+{% endfor %}</ul>{% endif %}
 {% if drafts %}<ul class="apply-list">
 {% for key, label, draft, problems in drafts %}<li>
 {% if problems %}<p class="apply-incomplete">{{ label }}（未完成）</p>
@@ -20,7 +31,8 @@
 <input type="hidden" name="version-{{ key.path }}" value="{{ draft.version }}">
 </li>
 {% endfor %}</ul>
-<button type="submit">選んだ下書きを反映</button>
+{% endif %}
+{% if drafts or characters %}<button type="submit">選んだ下書きを反映</button>
 {% else %}<p class="empty">下書きはありません</p>{% endif %}
 </form>
 <section class="applied" aria-label="反映済み（未公開）">
@@ -30,6 +42,7 @@
 </section>
 <nav class="editor-nav">
 <a href="{{ root }}/editor/dialogue">台詞の一覧へ</a>
+<a href="{{ root }}/editor/characters">キャラクターの一覧へ</a>
 <a href="{{ root }}/">ゲームに戻る</a>
 </nav>
 </main>

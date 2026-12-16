@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>キャラクターの追加</h1>
+<form id="new-character" class="table-editor" method="post" action="{{ root }}/editor/characters/new">
+<button type="submit" class="default-submit" name="op" value="create" tabindex="-1" aria-hidden="true">作成</button>
+{% if problems %}<section class="problems-box" role="alert">
+<h2>作成できません</h2>
+<ul class="problems">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+</section>{% endif %}
+<p class="editor-hint">IDはファイル名とURLに使い、作成後は変更できません。英小文字で始め、英小文字・数字・_の32文字以内で入力してください。</p>
+<p><label for="character-id">ID</label><input id="character-id" name="id" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" value="{{ character_id }}"></p>
+<p><button type="submit" class="op" name="op" value="suggest-id" id="op-suggest-id">自動採番</button></p>
+<div class="save-bar">
+<button type="submit" name="op" value="create">作成</button>
+</div>
+</form>
+<nav class="editor-nav">
+<a href="{{ root }}/editor/characters">キャラクターの一覧へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}
