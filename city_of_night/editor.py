@@ -12,7 +12,7 @@ from threading import Lock
 from types import MappingProxyType
 from typing import Any
 
-from . import voiced_commands, write_json
+from . import write_json
 from .character_editor import (
     EXPERIENCES,
     ID_PATTERN,
@@ -23,6 +23,7 @@ from .character_editor import (
     character_text,
     id_problem,
 )
+from .command_data import command_names, game_tables, required_tables
 from .dialogue import (
     ITEMS,
     Condition,
@@ -46,14 +47,7 @@ from .request_editor import (
     request_text,
 )
 
-COMMANDS = {"talk": "会話", "kiss": "キス", **voiced_commands()}
 OUTCOMES = {"success": "成功", "failure": "失敗"}
-# ゲームが必ず参照する台詞表（コマンド・成否）。会話は失敗しない
-REQUIRED_TABLES = (("talk", "success"), ("kiss", "success"), ("kiss", "failure"))
-# ゲームが使う台詞表。装着・環境の口上は台詞表がなければ固定文を使い、成功だけ
-GAME_TABLES = REQUIRED_TABLES + tuple(
-    (command, "success") for command in voiced_commands()
-)
 # 規則の位置で、どの規則にも一致しないときの通常の台詞を表す値
 DEFAULT_RULE = "default"
 
@@ -137,16 +131,21 @@ def filter_choices(definitions: Definitions) -> dict[str, dict[str, str]]:
             key: definition.profile.name
             for key, definition in definitions.characters.items()
         },
-        "command": COMMANDS,
+        "command": command_names(definitions.commands),
         "outcome": OUTCOMES,
     }
 
 
 def _table_lines(
-    character: str, name: str, command: str, outcome: str, table: LineTable
+    character: str,
+    name: str,
+    command: str,
+    outcome: str,
+    table: LineTable,
+    commands: Mapping[str, str],
 ) -> Iterator[Line]:
     prefix = "・".join(
-        (name, COMMANDS.get(command, command), OUTCOMES.get(outcome, outcome))
+        (name, commands.get(command, command), OUTCOMES.get(outcome, outcome))
     )
     groups = [
         (str(n), rule.conditions, rule.lines)
@@ -171,11 +170,14 @@ def _table_lines(
 
 def dialogue_lines(definitions: Definitions) -> Iterator[Line]:
     """全員分の台詞を、規則の優先順と候補の順に、条件を日本語にした表示とともに返す。"""
+    commands = command_names(definitions.commands)
     for character, dialogue in definitions.dialogues.items():
         name = definitions.characters[character].profile.name
         for command, outcomes in dialogue.items():
             for outcome, table in outcomes.items():
-                yield from _table_lines(character, name, command, outcome, table)
+                yield from _table_lines(
+                    character, name, command, outcome, table, commands
+                )
 
 
 def _holds(condition: Condition, value: float) -> bool:
@@ -322,7 +324,7 @@ def table_label(
     return "・".join(
         (
             name or definitions.characters[key.character].profile.name,
-            COMMANDS.get(key.command, key.command),
+            command_names(definitions.commands).get(key.command, key.command),
             OUTCOMES.get(key.outcome, key.outcome),
         )
     )
@@ -1083,7 +1085,7 @@ def apply_drafts(
     確かめ、対象人物は登録済みか一緒に選んだ新しい人物に限る。
     1件でも反映できない下書きがあれば何も書かずに ApplyRefused を送出する。コンテンツの
     人物や台詞表が下書きを書き始めたときから変わっていれば反映できない。新しい人物は
-    必要な台詞表（REQUIRED_TABLES）を一緒に選んだときだけ反映でき、未登録の人物の
+    必要な台詞表（required_tables）を一緒に選んだときだけ反映でき、未登録の人物の
     台詞表は人物と一緒にしか反映できない。書き込みに失敗したらすべて元に戻す。
     """
     characters = characters or {}
@@ -1102,7 +1104,7 @@ def apply_drafts(
         for key in selected
         if key.character in definitions.characters
         and find_table(definitions, key) is None
-        and (key.command, key.outcome) not in GAME_TABLES
+        and (key.command, key.outcome) not in game_tables(definitions.commands)
     ]
     if unknown:
         raise ApplyRefused(*(f"{key.path}：台詞がありません" for key in unknown))
@@ -1119,8 +1121,8 @@ def apply_drafts(
                 reasons.append(f"{label}：ID {character} はすでに登録されています")
                 continue
             missing = [
-                f"{COMMANDS[command]}・{OUTCOMES[outcome]}"
-                for command, outcome in REQUIRED_TABLES
+                f"{command_names(definitions.commands)[command]}・{OUTCOMES[outcome]}"
+                for command, outcome in required_tables(definitions.commands)
                 if TableKey(character, command, outcome) not in selected
             ]
             if missing:

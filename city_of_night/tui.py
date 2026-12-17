@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from pathlib import Path
 from typing import ClassVar
 
@@ -8,6 +9,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Label, Log
 
 from . import Character, Session, start_session
+from .command_data import CommandDefinition
 from .formatting import by_part, detail_lines, number, result_lines, signed
 
 
@@ -61,13 +63,19 @@ class SessionDetails(ModalScreen[None]):
 
 
 class SessionResult(Screen):
-    def __init__(self, before: Character, after: Character):
+    def __init__(
+        self,
+        before: Character,
+        after: Character,
+        commands: Mapping[str, CommandDefinition],
+    ):
         super().__init__()
         self.before = before
         self.after = after
+        self.commands = commands
 
     def compose(self) -> ComposeResult:
-        for line in result_lines(self.before, self.after):
+        for line in result_lines(self.before, self.after, self.commands):
             yield Label(line)
         yield Button("次のセッション", id="next")
         yield Button("タイトル", id="title")
@@ -149,7 +157,13 @@ class SessionScreen(Screen):
     def action_menu(self) -> None:
         def show_result(after: Character | None) -> None:
             if after is not None:
-                self.app.switch_screen(SessionResult(self.session.character, after))
+                self.app.switch_screen(
+                    SessionResult(
+                        self.session.character,
+                        after,
+                        self.session.command_definitions,
+                    )
+                )
 
         self.app.push_screen(SessionMenu(self.session), show_result)
 
@@ -201,7 +215,6 @@ class SessionScreen(Screen):
         session = self.session
         mood = session.mood
         lubrication = session.lubrication
-        experience = session.results.gained_experience["M"]
         items_before = session.equipped
         environment_before = session.environment.copy()
         response = session.play_turn(self.commands[index])
@@ -240,11 +253,11 @@ class SessionScreen(Screen):
                 "  ".join(changes) or "変化なし",
             ]
         )
-        gained = session.results.gained_experience["M"] - experience
-        if gained:
-            log.write_line(
-                f"M快感 {signed(response.details.pleasure_m, 4)}  M経験 {signed(gained)}"
-            )
+        for part, pleasure in response.details.pleasure.items():
+            if pleasure:
+                log.write_line(
+                    f"{part}快感 {signed(pleasure, 4)}  {part}経験 {signed(pleasure * 100)}"
+                )
         if self.debug_enabled:
             log.write_lines(detail_lines(response.details))
         self.query_one("#status", Label).update(self.status_text())

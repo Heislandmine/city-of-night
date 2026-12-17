@@ -2,7 +2,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from . import Character, Session, TurnDetails, kiss_condition
+from . import Character, Session, TurnDetails
+from .command_data import CommandDefinition
 
 
 @dataclass(frozen=True)
@@ -43,11 +44,20 @@ def _delta(
     )
 
 
+def _gains(details: TurnDetails) -> tuple[Change, ...]:
+    """部位ごとの今回の快感と獲得経験。生じなかった部位は出さない。"""
+    changes: tuple[Change, ...] = ()
+    for part, value in details.pleasure.items():
+        changes += _delta(f"{part}快感", 0, value, 4)
+    for part, value in details.pleasure.items():
+        changes += _delta(f"{part}経験", 0, value * 100)
+    return changes
+
+
 def play_logged(session: Session, command: str) -> LogTurn:
     """1ターンを実行し、自動実行から選択行動まで発生順のログを返す。"""
     stamina, mood = session.stamina, session.mood
     lubrication = session.lubrication
-    experience = session.results.gained_experience["M"]
     equipped, environment = session.equipped, session.environment.copy()
     response = session.play_turn(command)
     entries: list[LogEntry] = []
@@ -55,17 +65,23 @@ def play_logged(session: Session, command: str) -> LogTurn:
         changes = _delta("体力", stamina, auto.stamina_after) + _delta(
             "ムード", mood, auto.mood_after
         )
+        if auto.details is not None:
+            changes += (
+                _delta("好感度", 0, auto.details.affection)
+                + _delta("潤滑", lubrication, auto.lubrication_after, 4)
+                + _gains(auto.details)
+            )
         debug = (f"実行後のムード {number(auto.mood_after)}",)
         entries.append(LogEntry(True, auto.name, None, auto.line, changes, debug))
         stamina, mood = auto.stamina_after, auto.mood_after
+        lubrication = auto.lubrication_after
     details = response.details
     changes = (
         _delta("体力", stamina, session.stamina)
         + _delta("ムード", mood, session.mood)
         + _delta("好感度", 0, details.affection)
         + _delta("潤滑", lubrication, session.lubrication, 4)
-        + _delta("M快感", 0, details.pleasure_m, 4)
-        + _delta("M経験", experience, session.results.gained_experience["M"])
+        + _gains(details)
     )
     if equipped != session.equipped:
         changes += (Change("装着 " + ("・".join(session.equipped) or "なし")),)
@@ -109,11 +125,12 @@ def detail_lines(details: TurnDetails) -> list[str]:
     lines = ["【判定と効果】"]
     if details.power is None:
         lines.append("成功条件 常に成功  コマンド実行力・実行難度 なし")
-    elif details.kiss_condition is None:
-        lines.append("成功条件 好感度30未満のため必ず失敗")
+    elif details.tier is None:
+        lowest = min(tier.minimum_affection for tier in details.tiers)
+        lines.append(f"成功条件 好感度{number(lowest)}未満のため必ず失敗")
         lines.append(f"コマンド実行力 {number(details.power)}  実行難度 なし")
     else:
-        condition = details.kiss_condition
+        condition = details.tier
         lines.append(
             f"成功条件 ムード{condition.difficulty}以上かつ好感度{condition.minimum_affection}以上"
         )
@@ -122,13 +139,18 @@ def detail_lines(details: TurnDetails) -> list[str]:
         )
     rejection = "発生なし" if details.rejection is None else number(details.rejection)
     lines.append(f"拒絶感 {rejection}")
-    lines.append(f"基本効果量  B 0  C 0  V 0  A 0  M {number(details.base_m, 4)}")
+    lines.append("基本効果量  " + by_part(details.base, places=4))
     if details.rejection is None:
         lines.append("快感・経験補正 適用なし")
     else:
+        abilities = "  ".join(
+            f"{part}アビリティ {number(value)}"
+            for part, value in details.ability_multipliers.items()
+            if details.base[part]
+        )
         lines.append(
             f"快感補正  ムード・拒絶感 {number(details.mood_multiplier, 4)}"
-            f"  潤滑 1  Mアビリティ {number(details.ability_multiplier)}  素質 1"
+            f"  潤滑 1  {abilities or 'アビリティ 適用なし'}  素質 1"
         )
         lines.append("経験補正  アビリティ 1  素質 1")
     lines.append(
@@ -163,24 +185,34 @@ def _change(
     )
 
 
-def result_rows(before: Character, after: Character) -> Iterator[ResultRow]:
-    """セッションの終了で変化した項目を、開始時・増減・確定後の値で返す。"""
+def result_rows(
+    before: Character, after: Character, commands: Mapping[str, CommandDefinition]
+) -> Iterator[ResultRow]:
+    """セッションの終了で変化した項目を、開始時・増減・確定後の値で返す。
+
+    段階の判定を持つ有効なコマンドごとに、必要ムード（実行難度）の変化も返す。
+    """
     yield from _change("好感度", before.affection, after.affection)
     for part, value in before.experience.items():
         yield from _change(f"{part}経験", value, after.experience[part])
     yield from _change(
         "Mアビリティ", before.ability_levels["M"], after.ability_levels["M"], "Lv."
     )
-    old_condition = kiss_condition(before.affection)
-    new_condition = kiss_condition(after.affection)
-    if old_condition is not None and new_condition is not None:
-        yield from _change(
-            "キスの必要ムード", old_condition.difficulty, new_condition.difficulty
-        )
+    for command in commands.values():
+        if command.disabled:
+            continue
+        old_tier = command.tier(before.affection)
+        new_tier = command.tier(after.affection)
+        if old_tier is not None and new_tier is not None:
+            yield from _change(
+                f"{command.name}の必要ムード", old_tier.difficulty, new_tier.difficulty
+            )
 
 
-def result_lines(before: Character, after: Character) -> Iterator[str]:
+def result_lines(
+    before: Character, after: Character, commands: Mapping[str, CommandDefinition]
+) -> Iterator[str]:
     yield ("【終了結果】")
     yield ("変更なし" if before == after else "項目  開始時  増減  確定後")
-    for row in result_rows(before, after):
+    for row in result_rows(before, after, commands):
         yield f"{row.label}  {row.before}  {row.change}  {row.after}"

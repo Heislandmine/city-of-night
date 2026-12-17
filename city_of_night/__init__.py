@@ -1,12 +1,13 @@
 import json
 import os
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import MappingProxyType
 
+from .command_data import PARTS, CommandDefinition, Tier
 from .dialogue import Dialogue
 
 _DEFAULT_CHARACTER_ID = "akari"
@@ -82,27 +83,27 @@ type BeforeUpdate = Callable[[Character, EndState], EndState]
 type AfterUpdate = Callable[[Character, EndState], Character]
 
 
-@dataclass(frozen=True)
-class KissCondition:
-    minimum_affection: int
-    difficulty: int
-
-
-_KISS_CONDITIONS = (KissCondition(80, 20), KissCondition(50, 35), KissCondition(30, 50))
+def _parts(value: float = 0) -> MappingProxyType[str, float]:
+    return MappingProxyType(dict.fromkeys(PARTS, value))
 
 
 @dataclass(frozen=True)
 class TurnDetails:
     power: float | None
     rejection: float | None
-    base_m: float
+    # 部位 → 基本効果量
+    base: Mapping[str, float]
     mood_multiplier: float
-    ability_multiplier: float
+    # 部位 → 快感のアビリティ補正
+    ability_multipliers: Mapping[str, float]
     direct_mood: float
     indirect_mood: float
     affection: float
-    kiss_condition: KissCondition | None = None
-    pleasure_m: float = 0
+    tier: Tier | None = None
+    # 部位 → 今回のアクションで生じた快感
+    pleasure: Mapping[str, float] = field(default_factory=_parts)
+    # 段階の判定を持つコマンドの段階。常に成功するコマンドでは空
+    tiers: tuple[Tier, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -113,45 +114,9 @@ class AutomaticResponse:
     mood_after: float
     # 体力を扱わない単体セッションでは None
     stamina_after: int | None = None
-
-
-@dataclass(frozen=True)
-class _AutomaticCommand:
-    name: str
-    command_id: str
-    line: str
-    mood: float
-
-
-_ITEMS = {
-    "香水": _AutomaticCommand("香水", "perfume", "「いい香りだね」", 10),
-    "アクセサリー": _AutomaticCommand(
-        "アクセサリー", "accessory", "「きらきらしてるね」", 5
-    ),
-}
-# 正は回復、負は消費。未記載のコマンドでは体力は変化しない。
-_STAMINA_CHANGES = {"talk": -5, "kiss": -10, "perfume": -1, "accessory": -1}
-_ENVIRONMENT = (
-    _AutomaticCommand("照明", "light", "「落ち着く明るさだね」", 5),
-    _AutomaticCommand("BGM", "bgm", "「この曲、好きだな」", 5),
-)
-
-
-def voiced_commands() -> dict[str, str]:
-    """装着・環境の口上の台詞表に使うコマンドIDと、セッションのボタンと同じ表示名。
-
-    切り替え（装着・解除、オン・オフ）と自動実行の口上で、成否は常に成功。
-    """
-    names: dict[str, str] = {}
-    for item in _ITEMS.values():
-        names["equip_" + item.command_id] = item.name + "装着"
-        names["remove_" + item.command_id] = item.name + "解除"
-    for source in _ENVIRONMENT:
-        names["enable_" + source.command_id] = source.name + "オン"
-        names["disable_" + source.command_id] = source.name + "オフ"
-    for automatic in (*_ITEMS.values(), *_ENVIRONMENT):
-        names[automatic.command_id] = automatic.name
-    return names
+    lubrication_after: float = 0
+    # 成功と同じ計算の過程。効果量・直接効果の表示に使う
+    details: TurnDetails | None = None
 
 
 @dataclass(frozen=True)
@@ -166,21 +131,13 @@ class Response:
 class _Effect:
     mood: float = 0
     affection: float = 0
-    pleasure_m: float = 0
+    pleasure: Mapping[str, float] = field(default_factory=_parts)
     rejection: float | None = None
-
-
-def kiss_condition(affection: float) -> KissCondition | None:
-    for condition in _KISS_CONDITIONS:
-        if affection >= condition.minimum_affection:
-            return condition
-    return None
 
 
 @dataclass
 class Session:
     character: Character
-    commands: tuple[str, ...] = ("会話", "キス")
     mood: float = 20
     lubrication: float = 0
     pleasure: dict[str, float] = field(
@@ -195,14 +152,44 @@ class Session:
     # None は体力を扱わない単体セッションを表す。
     stamina: int | None = None
     max_stamina: int | None = None
-    stamina_changes: dict[str, int] = field(default_factory=_STAMINA_CHANGES.copy)
+    # コマンドID → 体力の増減。正は回復、負は消費。初期値はコマンドの定義から作る
+    stamina_changes: dict[str, int] = field(init=False)
     # 人物と同じコンテンツディレクトリから読み込んだ、その人物の台詞
     dialogue: Dialogue = field(kw_only=True, repr=False, compare=False)
     # 最初に一致した条件の候補から1件選ぶ。テストでは抽選結果を制御できる。
     choose_line: Callable[[Sequence[str]], str] = field(
         default=random.choice, kw_only=True, repr=False, compare=False
     )
+    # コマンドID → 定義。記載順がメニューの並び順
+    command_definitions: Mapping[str, CommandDefinition] = field(
+        kw_only=True, repr=False, compare=False
+    )
     _finished: bool = field(default=False, init=False)
+
+    def __post_init__(self) -> None:
+        self.stamina_changes = {
+            key: command.stamina
+            for key, command in self.command_definitions.items()
+            if command.stamina
+        }
+
+    @property
+    def commands(self) -> tuple[str, ...]:
+        """選べる基本コマンドの名前。無効なコマンドは含めない。"""
+        return tuple(
+            command.name
+            for command in self.command_definitions.values()
+            if command.category == "basic" and not command.disabled
+        )
+
+    def _basic(self, name: str) -> CommandDefinition:
+        return next(
+            command
+            for command in self.command_definitions.values()
+            if command.category == "basic"
+            and not command.disabled
+            and command.name == name
+        )
 
     def _ensure_active(self) -> None:
         if self._finished:
@@ -266,15 +253,23 @@ class Session:
         self._finished = True
         return after
 
+    def _enabled(self, category: str) -> list[CommandDefinition]:
+        return [
+            command
+            for command in self.command_definitions.values()
+            if command.category == category and not command.disabled
+        ]
+
     @property
-    def switches(self) -> dict[str, _AutomaticCommand]:
+    def switches(self) -> dict[str, CommandDefinition]:
+        """切り替えの表示名（「香水装着」「照明オフ」など）→ 装着・環境のコマンド。"""
         return {
             item.name + ("解除" if item.name in self.equipped else "装着"): item
-            for item in _ITEMS.values()
+            for item in self._enabled("item")
         } | {
             source.name
             + ("オフ" if source.name in self.environment else "オン"): source
-            for source in _ENVIRONMENT
+            for source in self._enabled("environment")
         }
 
     @property
@@ -287,29 +282,30 @@ class Session:
             raise ValueError("体力が尽きたため、セッションを終了してください。")
         switch = self.switches.get(command)
         power = None
-        condition = None
+        tier = None
         if switch:
-            if switch in _ENVIRONMENT:
+            definition = switch
+            if switch.category == "environment":
                 prefix = "disable_" if switch.name in self.environment else "enable_"
             else:
                 prefix = "remove_" if switch.name in self.equipped else "equip_"
             action = ActionRecord(command, prefix + switch.command_id, True)
         elif command not in self.commands:
             raise ValueError(f"未対応のコマンドです。{command}")
-        elif command == "会話":
-            action = ActionRecord(command, "talk", True)
         else:
-            power = self.mood
-            condition = kiss_condition(self.character.affection)
-            action = ActionRecord(
-                command, "kiss", condition is not None and power >= condition.difficulty
-            )
+            definition = self._basic(command)
+            success = True
+            if definition.tiers is not None:
+                power = self.mood
+                tier = definition.tier(self.character.affection)
+                success = tier is not None and power >= tier.difficulty
+            action = ActionRecord(command, definition.command_id, success)
 
         automatic = tuple(self._execute_auto(item) for item in self._collect_auto())
         if switch:
             response = self._switch(action, switch)
         else:
-            response = self._respond(action, power, condition)
+            response = self._respond(action, definition, power, tier)
         if action.success:
             self._change_stamina(action.command_id)
         self.history += (action,)
@@ -321,26 +317,40 @@ class Session:
             if self.max_stamina is not None:
                 self.stamina = min(self.max_stamina, self.stamina)
 
-    def _collect_auto(self) -> list[_AutomaticCommand]:
-        automatic = tuple(_ITEMS[name] for name in self.equipped) + tuple(
-            sorted(
-                (source for source in _ENVIRONMENT if source.name in self.environment),
-                key=lambda source: source.command_id,
+    def _collect_auto(self) -> list[CommandDefinition]:
+        items = {item.name: item for item in self._enabled("item")}
+        automatic = tuple(items[name] for name in self.equipped if name in items) + (
+            tuple(
+                sorted(
+                    (
+                        source
+                        for source in self._enabled("environment")
+                        if source.name in self.environment
+                    ),
+                    key=lambda source: source.command_id,
+                )
             )
         )
         # 安定ソートで同順位の装着順・環境のID順を保つ。
         return sorted(automatic, key=lambda a: -self.priorities.get(a.command_id, 0))
 
-    def _execute_auto(self, item: _AutomaticCommand) -> AutomaticResponse:
-        self.mood = min(100, self.mood + item.mood)
+    def _execute_auto(self, item: CommandDefinition) -> AutomaticResponse:
+        """自動実行は成否判定をせず、基本コマンドの成功と同じ計算で効果を反映する。"""
+        details = self._apply(item, True, None)
         self._change_stamina(item.command_id)
-        line = self._choose(item.command_id, "success", item.line)
+        line = self._choose(item.command_id, "success", item.fixed_lines["success"])
         return AutomaticResponse(
-            item.name, item.command_id, line, self.mood, self.stamina
+            item.name,
+            item.command_id,
+            line,
+            self.mood,
+            self.stamina,
+            self.lubrication,
+            details,
         )
 
-    def _switch(self, action: ActionRecord, switch: _AutomaticCommand) -> Response:
-        if switch in _ENVIRONMENT:
+    def _switch(self, action: ActionRecord, switch: CommandDefinition) -> Response:
+        if switch.category == "environment":
             self.environment.symmetric_difference_update({switch.name})
             line = f"「{action.name}にしたよ」"
         elif switch.name in self.equipped:
@@ -349,65 +359,79 @@ class Session:
         else:
             self.equipped += (switch.name,)
             line = f"「{switch.name}をつけたよ」"
-        line = self._choose(action.command_id, "success", line)
-        return Response(action, line, TurnDetails(None, None, 0, 1, 1, 0, 0, 0))
-
-    def _choose(self, command_id: str, outcome: str, fixed: str) -> str:
-        """人物の台詞表から口上を選ぶ。台詞表がなければ fixed を使う。"""
-        table = self.dialogue.get(command_id, {}).get(outcome)
-        if table is None:
-            return fixed
-        return self.choose_line(
-            table.candidates(self.character.affection, self.character.ability_levels)
+        line = self._choose(action.command_id, "success", (line,))
+        return Response(
+            action, line, TurnDetails(None, None, _parts(), 1, _parts(1), 0, 0, 0)
         )
 
-    def _respond(
-        self, action: ActionRecord, power: float | None, condition: KissCondition | None
-    ) -> Response:
-        kiss = action.command_id == "kiss"
-        base_m = 0.05 if kiss else 0
-        ability = 1 + self.character.ability_levels["M"] * 0.1
+    def _choose(self, command_id: str, outcome: str, fixed: Sequence[str]) -> str:
+        """人物の台詞表から口上を選ぶ。台詞表がなければ固定文から選ぶ。"""
+        table = self.dialogue.get(command_id, {}).get(outcome)
+        if table is not None:
+            fixed = table.candidates(
+                self.character.affection, self.character.ability_levels
+            )
+        return self.choose_line(fixed)
+
+    def _apply(
+        self, command: CommandDefinition, success: bool, tier: Tier | None
+    ) -> TurnDetails:
+        """成否に応じた効果をセッション状態と成果に反映し、計算過程を返す。"""
+        levels = self.character.ability_levels
+        abilities = MappingProxyType({part: 1 + levels[part] * 0.1 for part in PARTS})
         multiplier = 1.0
-        if not action.success:
+        if not success:
             effect = _Effect()
         else:
             rejection = (
-                max(0, condition.difficulty * 1.2 - self.mood)
-                if condition is not None
-                else 0
+                max(0, tier.difficulty * 1.2 - self.mood) if tier is not None else 0
             )
             multiplier = max(0, 1 + (self.mood - 50 - rejection) / 100)
             effect = _Effect(
-                mood=10 if kiss else 40,
-                affection=10 if kiss else 5,
-                pleasure_m=base_m * multiplier * ability,
+                mood=command.mood,
+                affection=command.affection,
+                pleasure=MappingProxyType(
+                    {
+                        part: command.effects[part] * multiplier * abilities[part]
+                        for part in PARTS
+                    }
+                ),
                 rejection=rejection,
             )
 
-        indirect = effect.pleasure_m * 20 - (effect.rejection or 0)
+        total = sum(effect.pleasure.values())
+        indirect = total * 20 - (effect.rejection or 0)
         self.mood = min(100, max(0, self.mood + effect.mood + indirect))
-        self.lubrication = min(1, self.lubrication + effect.pleasure_m * 0.5)
-        self.pleasure["M"] = (self.pleasure["M"] + effect.pleasure_m) % 1
+        self.lubrication = min(1, self.lubrication + total * 0.5)
+        for part, value in effect.pleasure.items():
+            self.pleasure[part] = (self.pleasure[part] + value) % 1
+            self.results.gained_experience[part] += value * 100
         self.results.affection_change += effect.affection
-        self.results.gained_experience["M"] += effect.pleasure_m * 100
-
-        outcome = "success" if action.success else "failure"
-        line = self.choose_line(
-            self.dialogue[action.command_id][outcome].candidates(
-                self.character.affection, self.character.ability_levels
-            )
-        )
-        details = TurnDetails(
-            power,
+        return TurnDetails(
+            None,
             effect.rejection,
-            base_m,
+            command.effects,
             multiplier,
-            ability,
+            abilities,
             effect.mood,
             indirect,
             effect.affection,
-            condition,
-            effect.pleasure_m,
+            tier,
+            effect.pleasure,
+            command.tiers or (),
+        )
+
+    def _respond(
+        self,
+        action: ActionRecord,
+        command: CommandDefinition,
+        power: float | None,
+        tier: Tier | None,
+    ) -> Response:
+        details = replace(self._apply(command, action.success, tier), power=power)
+        outcome = "success" if action.success else "failure"
+        line = self._choose(
+            command.command_id, outcome, command.fixed_lines.get(outcome, ())
         )
         return Response(action, line, details)
 
@@ -441,4 +465,9 @@ def start_session(
     dialogue = definitions.dialogues.get(character.character_id)
     if dialogue is None:
         raise ValueError(f"台詞がありません。{character.character_id!r}")
-    return Session(save_path=save_path, character=character, dialogue=dialogue)
+    return Session(
+        save_path=save_path,
+        character=character,
+        dialogue=dialogue,
+        command_definitions=definitions.commands,
+    )

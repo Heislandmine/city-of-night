@@ -13,6 +13,7 @@ def test_load_characters_by_filename(tmp_path: Path):
     directory = tmp_path / "characters"
     directory.mkdir()
     (tmp_path / "requests.json").write_text("{}", encoding="utf8")
+    (tmp_path / "commands.json").write_text("{}", encoding="utf8")
     for key, name in [("sora", "ソラ"), ("umi", "ウミ")]:
         (directory / f"{key}.json").write_text(
             f'{{"profile": {{"name": "{name}", "age": 25, "job": "画家", "intro": ""}},'

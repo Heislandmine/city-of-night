@@ -68,6 +68,8 @@ curl --fail http://127.0.0.1:8000/city-of-night/
 
 本番コンテンツ（`content/`）はコードと同じリポジトリで管理するため、更新で最新の公開版を取り込む。セーブデータと下書きはコードの外にあるため、更新しても残る。サービスのユニットファイルに `--draft-dir` を追加したため、この版への更新時は[ユニットファイルを再度コピー](#サービスの登録)して `daemon-reload` と `restart` を実行する。再起動後は自動枠から再開する。定期的なバックアップは試作段階では導入しない。
 
+コマンドをコンテンツで定義する版（#107）からは、`content/commands.json` がないと起動しない（[設計判断](./adr/0017-commands.md)）。この版では今の6コマンドと同じ内容の `content/commands.json` を公開版に含めるため、更新で取り込まれる。更新後に起動しない場合は `journalctl --unit "city-of-night@$(id -un).service"` で「コマンドの定義がありません」が出ていないか確かめ、[コマンドの定義の形式](./開発ツール.md#コマンドの定義の形式)の例を `~/city-of-night/content/commands.json` として保存して `sudo systemctl restart "city-of-night@$(id -un).service"` を実行する。
+
 ### Piの編集と更新の関係
 
 Web版の「ゲームに反映」は `content/` のファイルをPi上で書き換え、コミットしない（[設計判断](./adr/0009-apply-drafts.md)）。Piの編集は次の3つの形で残り、更新との関係が違う。
