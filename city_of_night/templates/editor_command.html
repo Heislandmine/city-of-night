@@ -1,0 +1,79 @@
+{% extends "layout.html" %}
+{% macro field_problems(problems, field) -%}
+{% if problems[field] %}<ul class="problems" id="problems-{{ field }}">{% for problem in problems[field] %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
+{%- endmacro %}
+{% block main %}
+{% set action = root ~ "/editor/commands/" ~ (command_id or "new") %}
+<main id="screen" class="editor">
+<h1>コマンドの編集</h1>
+{% if command_id %}<p class="line-label">ID：{{ command_id }}{% if not registered %}（未登録）{% endif %}</p>{% endif %}
+<form id="command-editor" class="table-editor" method="post" action="{{ action }}">
+{# 入力欄でEnterを押したときに送られる既定のボタン #}
+<button type="submit" class="default-submit" name="op" value="save" tabindex="-1" aria-hidden="true">下書き保存</button>
+{% if saved %}<p class="message" role="status">下書きを保存しました</p>{% endif %}
+{% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
+{% if problems %}<section class="problems-box">
+<h2>未完成の項目</h2>
+<p>下書きには保存できますが、ゲームに反映するには各項目の理由を直してください。</p>
+</section>{% endif %}
+<input type="hidden" name="version" value="{{ version }}">
+<fieldset class="rule">
+<legend>コマンドの内容</legend>
+{% if not command_id %}<p><label for="command-id">ID（英小文字で始め、英小文字・数字・_。登録後は変更できません）</label>
+<input id="command-id" name="id" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" value="{{ new_id }}"></p>{% endif %}
+<p><label for="command-name">名前</label><input id="command-name" name="name" type="text" value="{{ text.name }}"></p>{{ field_problems(problems, 'name') }}
+{% if registered %}<p>カテゴリ：{{ categories.get(text.category, text.category) }}（登録後は変更できません）</p>
+{% else %}<p><label for="command-category">カテゴリ</label><select id="command-category" name="category">
+{% if text.category not in categories %}<option value="{{ text.category }}" selected>選んでください</option>{% endif %}
+{% for value, name in categories.items() %}<option value="{{ value }}"{% if value == text.category %} selected{% endif %}>{{ name }}</option>
+{% endfor %}</select></p>{{ field_problems(problems, 'category') }}{% endif %}
+</fieldset>
+{% set switch = text.category in ("item", "environment") %}
+{% if switch %}{# 装着・環境は自動実行のため常に成功 #}<input type="hidden" name="judgement" value="always">
+<input type="hidden" name="tiers" value="0">
+<input type="hidden" name="fixed-failure" value="0">
+{% else %}<fieldset class="rule">
+<legend>判定（基本のコマンドだけ）</legend>
+<p><label for="command-judgement">判定</label><select id="command-judgement" name="judgement">
+{% for value, name in judgements.items() %}<option value="{{ value }}"{% if value == text.judgement %} selected{% endif %}>{{ name }}</option>
+{% endfor %}</select></p>
+<input type="hidden" name="tiers" value="{{ text.tiers | length }}">
+{% for tier in text.tiers %}{% set n = loop.index %}<fieldset class="rule" id="tier-{{ n }}">
+<legend>段階{{ n }}</legend>
+{{ field_problems(problems, "tier-" ~ n) }}
+<p><label for="tier-{{ n }}-min">段階{{ n }}の開始時の好感度（以上）</label><input id="tier-{{ n }}-min" name="tier-{{ n }}-min" type="text" inputmode="decimal" value="{{ tier.min }}"></p>
+<p><label for="tier-{{ n }}-difficulty">段階{{ n }}の実行難度（必要なムード）</label><input id="tier-{{ n }}-difficulty" name="tier-{{ n }}-difficulty" type="text" inputmode="decimal" value="{{ tier.difficulty }}"></p>
+<p class="candidate-actions"><button type="submit" class="op" name="op" value="tier-up:{{ n }}" aria-label="段階{{ n }}を上へ">上へ</button>
+<button type="submit" class="op" name="op" value="tier-down:{{ n }}" aria-label="段階{{ n }}を下へ">下へ</button>
+<button type="submit" class="op" name="op" value="remove-tier:{{ n }}">段階{{ n }}を削除</button></p>
+</fieldset>
+{% endfor %}{{ field_problems(problems, "tiers") }}<p><button type="submit" class="op" name="op" value="add-tier">段階を追加</button></p>
+</fieldset>{% endif %}
+<fieldset class="rule">
+<legend>効果（成功時）</legend>
+{% for part in parts %}<p><label for="effect-{{ part }}">{{ part }}の効果量</label><input id="effect-{{ part }}" name="effect-{{ part }}" type="text" inputmode="decimal" value="{{ text.effects[loop.index0] }}"></p>{{ field_problems(problems, 'effect-' ~ part) }}
+{% endfor %}<p><label for="command-mood">ムードの直接効果</label><input id="command-mood" name="mood" type="text" inputmode="decimal" value="{{ text.mood }}"></p>{{ field_problems(problems, 'mood') }}
+<p><label for="command-affection">好感度の直接効果</label><input id="command-affection" name="affection" type="text" inputmode="decimal" value="{{ text.affection }}"></p>{{ field_problems(problems, 'affection') }}
+<p><label for="command-stamina">体力の増減（正は回復、負は消費）</label><input id="command-stamina" name="stamina" type="text" inputmode="numeric" value="{{ text.stamina }}"></p>{{ field_problems(problems, 'stamina') }}
+</fieldset>
+{% for outcome, outcome_name in outcomes.items() if not (switch and outcome == "failure") %}{% set lines = text.fixed(outcome) %}<fieldset class="rule" id="fixed-{{ outcome }}">
+<legend>{{ outcome_name }}の固定文（台詞表がない人物で使う口上）{% if outcome == "failure" %}・段階の判定のときだけ{% endif %}</legend>
+<input type="hidden" name="fixed-{{ outcome }}" value="{{ lines | length }}">
+{% for line in lines %}{% set n = loop.index %}<p><label for="fixed-{{ outcome }}-{{ n }}">{{ outcome_name }}の固定文 候補{{ n }}</label><textarea id="fixed-{{ outcome }}-{{ n }}" name="fixed-{{ outcome }}-{{ n }}" rows="2">{{ line }}</textarea></p>
+<p class="candidate-actions"><button type="submit" class="op" name="op" value="remove-line:{{ outcome }}:{{ n }}">{{ outcome_name }}の候補{{ n }}を削除</button></p>
+{% endfor %}{{ field_problems(problems, 'fixed-' ~ outcome) }}<p><button type="submit" class="op" name="op" value="add-line:{{ outcome }}">{{ outcome_name }}の候補を追加</button></p>
+</fieldset>
+{% endfor %}<fieldset class="rule">
+<legend>メニュー</legend>
+<p><label class="apply-choice"><input id="command-disabled" name="disabled" type="checkbox" value="1"{% if text.disabled %} checked{% endif %}><span>無効にする（メニューと自動実行から外す）</span></label></p>
+</fieldset>
+<div class="save-bar">
+<button type="submit" name="op" value="save">下書き保存</button>
+</div>
+</form>
+<nav class="editor-nav">
+<a href="{{ root }}/editor/commands">コマンドの一覧へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

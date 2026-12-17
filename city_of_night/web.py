@@ -1,6 +1,7 @@
 import mimetypes
 import random
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
@@ -20,7 +21,24 @@ from .character_editor import (
     character_text,
     parse_character_form,
 )
-from .command_data import command_names, game_tables, required_tables
+from .command_data import (
+    PARTS,
+    command_names,
+    game_tables,
+    required_tables,
+    switch_names,
+)
+from .command_editor import (
+    CATEGORY_LABELS,
+    JUDGEMENTS,
+    OUTCOME_LABELS,
+    CommandText,
+    apply_command_op,
+    command_problems,
+    command_text,
+    parse_command_form,
+    shown_names,
+)
 from .commands import FINISH, command_menu, find_item
 from .editor import (
     OUTCOMES,
@@ -30,6 +48,7 @@ from .editor import (
     VALUE_LABELS,
     ApplyRefused,
     BadId,
+    CommandKey,
     Draft,
     DraftStore,
     LineKey,
@@ -958,6 +977,209 @@ def create_app(
         url = f"{root_path}/editor/requests/{request_id}?saved=1"
         return RedirectResponse(url, status_code=303)
 
+    @app.get("/editor/commands", response_class=HTMLResponse)
+    def command_list(request: Request) -> HTMLResponse:
+        found = drafts.command_drafts()
+        rows = [
+            (key, c.name, key in found, True, c.disabled)
+            for key, c in definitions.commands.items()
+        ]
+        rows.extend(
+            (key, draft.command.name or key, True, False, False)
+            for key, draft in found.items()
+            if key not in definitions.commands
+        )
+        return templates.TemplateResponse(
+            request, "editor_commands.html", {"commands": rows}
+        )
+
+    def draft_command_problems(
+        command_id: str, text: CommandText
+    ) -> list[tuple[str, str]]:
+        """編集画面に出す理由。ほかの登録済みのコマンドと下書きの表示名と照らす。"""
+        commands = {k: command_text(c) for k, c in definitions.commands.items()}
+        commands |= {k: d.command for k, d in drafts.command_drafts().items()}
+        others = {
+            name
+            for key, other in commands.items()
+            if key != command_id
+            for name in shown_names(other)
+        }
+        return command_problems(text, current_command(command_id), others)
+
+    def command_page(
+        request: Request,
+        command_id: str | None,
+        *,
+        text: CommandText,
+        version: int,
+        new_id: str = "",
+        message: str | None = None,
+        saved: bool = False,
+        status: int = 200,
+    ) -> HTMLResponse:
+        """コマンドの編集画面。command_id が None なら新しいコマンド（IDを入力する）。"""
+        problems: dict[str, list[str]] = {}
+        for field, reason in draft_command_problems(command_id or new_id, text):
+            problems.setdefault(field, []).append(reason)
+        return templates.TemplateResponse(
+            request,
+            "editor_command.html",
+            {
+                "command_id": command_id,
+                "registered": command_id in definitions.commands,
+                "new_id": new_id,
+                "text": text,
+                "version": version,
+                "message": message,
+                "saved": saved,
+                "categories": CATEGORY_LABELS,
+                "judgements": JUDGEMENTS,
+                "outcomes": OUTCOME_LABELS,
+                "parts": PARTS,
+                "problems": problems,
+            },
+            status_code=status,
+        )
+
+    def read_command_form(form: dict[str, str]) -> CommandText:
+        try:
+            return parse_command_form(form)
+        except ValueError:
+            raise HTTPException(400, "入力欄の値を読めません") from None
+
+    def taken_command_ids() -> set[str]:
+        """新しいコマンドに使えないID。登録済みのIDと切り替えのコマンドID。"""
+        taken = set(definitions.commands)
+        for command in definitions.commands.values():
+            taken |= set(switch_names(command))
+        return taken
+
+    @app.get("/editor/commands/new", response_class=HTMLResponse)
+    def new_command(request: Request) -> HTMLResponse:
+        return command_page(request, None, text=CommandText(), version=0)
+
+    @app.post("/editor/commands/new", response_model=None)
+    async def post_new_command(request: Request) -> Response:
+        """IDを確かめて新しいコマンドの下書きを保存する。保存以外の操作は何も保存しない。"""
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは保存できません")
+        form = await read_form(request)
+        text = read_command_form(form)
+        version = form_version(form)
+        new_id = form.get("id", "").strip()
+        op = form.get("op", "save")
+        if op != "save":
+            return command_page(
+                request,
+                None,
+                text=apply_command_op(text, op),
+                version=version,
+                new_id=new_id,
+            )
+        try:
+            await run_in_threadpool(
+                drafts.save_command,
+                new_id,
+                text,
+                0,
+                None,
+                taken=taken_command_ids(),
+            )
+        except BadId as error:
+            return command_page(
+                request,
+                None,
+                text=text,
+                version=version,
+                new_id=new_id,
+                message=f"保存できません：{error}",
+                status=409,
+            )
+        except OSError:
+            return command_page(
+                request,
+                None,
+                text=text,
+                version=version,
+                new_id=new_id,
+                message="保存できません：下書きを書き込めませんでした。もう一度保存してください",
+                status=503,
+            )
+        url = f"{root_path}/editor/commands/{new_id}?saved=1"
+        return RedirectResponse(url, status_code=303)
+
+    def current_command(command_id: str) -> CommandText | None:
+        """コンテンツにあるコマンドを入力欄の値にして返す。未登録なら None。"""
+        found = definitions.commands.get(command_id)
+        return None if found is None else command_text(found)
+
+    @app.get("/editor/commands/{command_id}", response_class=HTMLResponse)
+    def edit_command(request: Request, command_id: str) -> HTMLResponse:
+        draft = drafts.get_command(command_id)
+        if draft is not None:
+            return command_page(
+                request,
+                command_id,
+                text=draft.command,
+                version=draft.version,
+                saved=request.query_params.get("saved") == "1",
+            )
+        current = current_command(command_id)
+        if current is None:
+            raise HTTPException(404, "コマンドがありません")
+        return command_page(request, command_id, text=current, version=0)
+
+    @app.post("/editor/commands/{command_id}", response_model=None)
+    async def post_command(request: Request, command_id: str) -> Response:
+        """コマンドの下書きを保存する。IDはURLのものを使い、入力欄からは変えられない。
+
+        登録済みのコマンドのカテゴリは今のものを使い、入力欄からは変えられない。
+        """
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは保存できません")
+        current = current_command(command_id)
+        if current is None and drafts.get_command(command_id) is None:
+            raise HTTPException(404, "コマンドがありません")
+        form = await read_form(request)
+        text = read_command_form(form)
+        if current is not None:
+            text = replace(text, category=current.category)
+        version = form_version(form)
+        op = form.get("op", "save")
+        if op != "save":
+            return command_page(
+                request,
+                command_id,
+                text=apply_command_op(text, op),
+                version=version,
+            )
+        try:
+            await run_in_threadpool(
+                drafts.save_command, command_id, text, version, current
+            )
+        except StaleDraft:
+            latest = drafts.get_command(command_id)
+            return command_page(
+                request,
+                command_id,
+                text=text,
+                version=latest.version if latest else 0,
+                message="保存できません：別の端末で先に保存されています。もう一度確認してから保存してください",
+                status=409,
+            )
+        except OSError:
+            return command_page(
+                request,
+                command_id,
+                text=text,
+                version=version,
+                message="保存できません：下書きを書き込めませんでした。もう一度保存してください",
+                status=503,
+            )
+        url = f"{root_path}/editor/commands/{command_id}?saved=1"
+        return RedirectResponse(url, status_code=303)
+
     def character_label(character: str) -> str:
         """「人物：ハル」のような表示。未登録なら下書きの名前を使う。"""
         name = draft_name(character)
@@ -975,8 +1197,19 @@ def create_app(
         title = draft.request.title.strip() if draft else ""
         return f"依頼：{title or request_id}"
 
-    def applied_label(key: TableKey | str | RequestKey) -> str | None:
-        """反映済みの人物・台詞表・依頼の表示。今の定義にないものは None。"""
+    def command_label(command_id: str) -> str:
+        """「コマンド：ハグ」のような表示。未登録なら下書きの名前を使う。"""
+        found = definitions.commands.get(command_id)
+        if found is not None:
+            return f"コマンド：{found.name}"
+        draft = drafts.get_command(command_id)
+        name = draft.command.name.strip() if draft else ""
+        return f"コマンド：{name or command_id}"
+
+    def applied_label(key: TableKey | str | RequestKey | CommandKey) -> str | None:
+        """反映済みの人物・台詞表・依頼・コマンドの表示。今の定義にないものは None。"""
+        if isinstance(key, CommandKey):
+            return command_label(key.id) if key.id in definitions.commands else None
         if isinstance(key, RequestKey):
             return request_label(key.id) if key.id in definitions.requests else None
         if isinstance(key, str):
@@ -1034,6 +1267,20 @@ def create_app(
                     )
                     for key, draft in drafts.request_drafts().items()
                 ],
+                "commands": [
+                    (
+                        key,
+                        command_label(key)
+                        + ("" if key in definitions.commands else "（新しいコマンド）")
+                        + ("（無効）" if draft.command.disabled else ""),
+                        draft,
+                        [
+                            reason
+                            for _, reason in draft_command_problems(key, draft.command)
+                        ],
+                    )
+                    for key, draft in drafts.command_drafts().items()
+                ],
                 "message": message,
                 "reasons": reasons,
                 "published": published,
@@ -1067,18 +1314,26 @@ def create_app(
                 request_id: int(fields[f"version-request-{request_id}"][0])
                 for request_id in fields.get("request", [])
             }
+            commands = {
+                command_id: int(fields[f"version-command-{command_id}"][0])
+                for command_id in fields.get("command", [])
+            }
         except KeyError, TypeError, ValueError:
             raise HTTPException(400, "選んだ台詞表を読めません") from None
         labels = [character_label(c) for c in characters]
         labels += [label(key) for key in selected]
         labels += [request_label(r) for r in requests]
+        labels += [command_label(c) for c in commands]
         try:
             (
                 before,
                 before_characters,
                 before_requests,
+                before_commands,
                 written,
-            ) = await run_in_threadpool(apply_selected, selected, characters, requests)
+            ) = await run_in_threadpool(
+                apply_selected, selected, characters, requests, commands
+            )
         except ApplyRefused as error:
             return apply_page(
                 request, message=str(error), reasons=error.reasons, status=409
@@ -1099,6 +1354,8 @@ def create_app(
                 before_characters,
                 requests,
                 before_requests,
+                commands,
+                before_commands,
             )
             await run_in_threadpool(drafts.record_files, content_dir, written)
         except OSError:
@@ -1198,10 +1455,12 @@ def create_app(
         selected: dict[TableKey, int],
         characters: dict[str, int],
         requests: dict[str, int],
+        commands: dict[str, int],
     ) -> tuple[
         dict[TableKey, TableText | None],
         dict[str, CharacterText | None],
         dict[str, RequestText | None],
+        dict[str, CommandText | None],
         tuple[Path, ...],
     ]:
         """共有ゲームの状態を確かめてから書き込み、定義を差し替える。反映前の内容と書いたファイルを返す。
@@ -1214,7 +1473,13 @@ def create_app(
             if game is not None and game.session is not None:
                 raise ApplyRefused("セッション中は反映できません")
             new, written = apply_drafts(
-                content_dir, definitions, drafts, selected, characters, requests
+                content_dir,
+                definitions,
+                drafts,
+                selected,
+                characters,
+                requests,
+                commands,
             )
             before = {
                 key: None
@@ -1224,10 +1489,11 @@ def create_app(
             }
             before_characters = {c: current_character(c) for c in characters}
             before_requests = {r: current_request(r) for r in requests}
+            before_commands = {c: current_command(c) for c in commands}
             definitions = new
             if game is not None:
                 replace_game(game)
-            return before, before_characters, before_requests, written
+            return before, before_characters, before_requests, before_commands, written
 
     @app.get("/title", response_class=HTMLResponse)
     def title(request: Request) -> HTMLResponse:
