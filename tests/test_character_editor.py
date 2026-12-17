@@ -578,3 +578,63 @@ def test_登録済みの人物の画面にゲームが使う台詞表を作成�
         )
     ]
     assert {state for _, _, state in links[5:]} == {"未作成"}
+
+
+def test_新しい人物の画面を開くとID欄に次の連番が入っている(tmp_path: Path):
+    client = _client(tmp_path, _copy(tmp_path))
+
+    form = _form(client.get("/editor/characters/new").text, FORM)
+
+    assert form["id"] == "character_1"
+
+
+def test_新しい人物のIDの連番は下書きの番号の次になる(tmp_path: Path):
+    client = _client(tmp_path, _copy(tmp_path))
+    _new(client, id="character_7")
+
+    form = _form(client.get("/editor/characters/new").text, FORM)
+
+    assert form["id"] == "character_8"
+
+
+def test_新しい人物のIDの連番は無効を含む登録済みも数えゼロ埋めや形式の違うIDは数えない(
+    tmp_path: Path,
+):
+    content = _copy(tmp_path)
+    rei = json.loads((content / "characters" / "rei.json").read_text("utf-8"))
+    (content / "characters" / "character_3.json").write_text(
+        json.dumps(rei | {"disabled": True}, ensure_ascii=False), "utf-8"
+    )
+    shutil.copy(
+        content / "dialogue" / "rei.json", content / "dialogue" / "character_3.json"
+    )
+    client = _client(tmp_path, content)
+    _new(client, id="character_09")
+    _new(client, id="character_x")
+
+    form = _form(client.get("/editor/characters/new").text, FORM)
+
+    assert form["id"] == "character_4"
+
+
+def test_あらかじめ入ったIDのまま新しい人物を保存できる(tmp_path: Path):
+    client = _client(tmp_path, _copy(tmp_path))
+    page = client.get("/editor/characters/new").text
+    filled = {name: value for name, value in HARU.items() if name != "id"}
+
+    response = client.post(
+        "/editor/characters/new", data=_form(page, FORM) | filled | {"op": "save"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert str(response.url).endswith("/editor/characters/character_1?saved=1")
+    assert _form(client.get("/editor/characters/new").text, FORM)["id"] == "character_2"
+
+
+def test_新しい人物のプレビューの後もID欄は送信した値のまま(tmp_path: Path):
+    client = _client(tmp_path, _copy(tmp_path))
+    form = _form(client.get("/editor/characters/new").text, FORM) | HARU
+
+    response = client.post("/editor/characters/new", data=form | {"op": "preview"})
+
+    assert _form(response.text, FORM)["id"] == "haru"
