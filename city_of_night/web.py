@@ -25,7 +25,6 @@ from .command_data import (
     PARTS,
     command_names,
     game_tables,
-    required_tables,
     switch_names,
 )
 from .command_editor import (
@@ -409,8 +408,8 @@ def create_app(
     def table_or_404(key: TableKey) -> TableText:
         """台詞ファイルにある台詞表を入力欄の値にして返す。
 
-        登録済みの人物ならゲームが使う台詞表を、未登録の人物の下書きがあれば必要な
-        台詞表を、ひな形から書き始められる。
+        登録済みの人物と、下書きのある未登録の人物は、ゲームが使う台詞表をひな形から
+        書き始められる。
         """
         table = find_table(definitions, key)
         if table is not None:
@@ -418,8 +417,7 @@ def create_app(
         tables = (
             game_tables(definitions.commands)
             if key.character in definitions.characters
-            else required_tables(definitions.commands)
-            if draft_name(key.character) is not None
+            or draft_name(key.character) is not None
             else ()
         )
         if (key.command, key.outcome) in tables:
@@ -617,7 +615,7 @@ def create_app(
                     (key, label(key), drafts.get(key) is not None)
                     for key in (
                         TableKey(character_id, command, outcome)
-                        for command, outcome in required_tables(definitions.commands)
+                        for command, outcome in game_tables(definitions.commands)
                     )
                 ],
                 "tables": [
@@ -1016,7 +1014,7 @@ def create_app(
             if key != command_id
             for name in shown_names(other)
         }
-        return command_problems(text, current_command(command_id), others)
+        return command_problems(text, others)
 
     def command_page(
         request: Request,

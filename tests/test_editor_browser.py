@@ -255,7 +255,7 @@ PHONES = [name for name, size in VIEWPORTS.items() if size["touch"]]
 
 
 @pytest.mark.parametrize("viewport", PHONES)
-def test_スマホで新しい人物と必要な台詞を書いてまとめて反映すると反映済みに並ぶ(
+def test_スマホで新しい人物と台詞表を書いてまとめて反映すると反映済みに並ぶ(
     browser: Browser, tmp_path: Path, viewport
 ):
     size = VIEWPORTS[viewport]

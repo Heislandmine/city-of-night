@@ -263,23 +263,19 @@ def test_表示名はほかのコマンドと切り替えの名前を含めて�
     ]
 
 
-def test_登録済みで元から固定文のない成否だけは空のままでよい(tmp_path: Path):
+def test_登録済みで元から固定文のない成否も保存すると固定文を求める(tmp_path: Path):
     content = _copy(tmp_path)
     client = _client(tmp_path, content)
     talk = _form(client.get("/editor/commands/talk").text, FORM)
 
     client.post("/editor/commands/talk", data=talk | {"mood": "30", "op": "save"})
-    assert "未完成の項目" not in client.get("/editor/commands/talk").text
-
-    tiers = _form(client.get("/editor/commands/talk").text, FORM) | {
-        "judgement": "tiers",
-        "tiers": "1",
-        "tier-1-min": "0",
-        "tier-1-difficulty": "10",
-    }
-    client.post("/editor/commands/talk", data=tiers | {"op": "save"})
     page = client.get("/editor/commands/talk").text
-    assert _problems(page, "fixed-success") == []
+    assert _problems(page, "fixed-success") == ["成功の固定文を1件以上入力してください"]
+
+    kiss = _form(client.get("/editor/commands/kiss").text, FORM)
+    client.post("/editor/commands/kiss", data=kiss | {"op": "save"})
+    page = client.get("/editor/commands/kiss").text
+    assert _problems(page, "fixed-success") == ["成功の固定文を1件以上入力してください"]
     assert _problems(page, "fixed-failure") == ["失敗の固定文を1件以上入力してください"]
 
 
@@ -471,7 +467,7 @@ def test_登録済みのコマンドを無効にするとメニューから外�
     assert json.loads(path.read_text(encoding="utf-8")) == original
 
 
-def test_会話を段階の判定に変えて失敗の固定文を足すと失敗しうるコマンドとして書く(
+def test_会話を段階の判定に変えて固定文を足すと失敗しうるコマンドとして書く(
     tmp_path: Path,
 ):
     content = _copy(tmp_path)
@@ -482,6 +478,8 @@ def test_会話を段階の判定に変えて失敗の固定文を足すと失�
         "tiers": "1",
         "tier-1-min": "0",
         "tier-1-difficulty": "10.5",
+        "fixed-success": "1",
+        "fixed-success-1": "「うん」",
         "fixed-failure": "1",
         "fixed-failure-1": "「今はいいや」",
     }
@@ -496,7 +494,7 @@ def test_会話を段階の判定に変えて失敗の固定文を足すと失�
         "mood": 40,
         "affection": 5,
         "stamina": -5,
-        "fixed_lines": {"failure": ["「今はいいや」"]},
+        "fixed_lines": {"success": ["「うん」"], "failure": ["「今はいいや」"]},
     }
     links = re.findall(
         r'href="/editor/dialogue/akari/([^"]+)"',

@@ -10,7 +10,7 @@
 <p>{{ message }}</p>
 {% if reasons %}<ul>{% for reason in reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
 </section>{% endif %}
-<p class="editor-hint">完成した下書きを選んで、選択中のコンテンツに書き込みます。選ばなかった下書きと未完成の下書きは残ります。新しい人物は必要な台詞と一緒に、新しい人物の依頼はその人物と一緒に選んでください。新しいコマンドの台詞表は、コマンドを反映してから人物の画面で作ります。セッション中は反映できません。</p>
+<p class="editor-hint">完成した下書きを選んで、選択中のコンテンツに書き込みます。選ばなかった下書きと未完成の下書きは残ります。新しい人物の台詞表と依頼は、その人物と一緒に選んでください。新しいコマンドの台詞表は、コマンドを反映してから人物の画面で作ります。セッション中は反映できません。</p>
 <form id="apply-form" method="post" action="{{ root }}/editor/apply">
 {% if characters or drafts or requests or commands %}<ul class="apply-list">
 {% for key, label, draft, problems in characters %}<li>

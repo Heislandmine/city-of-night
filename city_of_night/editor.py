@@ -29,7 +29,6 @@ from .command_data import (
     command_names,
     game_tables,
     parse_commands,
-    required_tables,
 )
 from .command_editor import (
     CommandText,
@@ -1235,7 +1234,7 @@ def apply_drafts(
     確かめ、対象人物は登録済みか一緒に選んだ新しい人物に限る。
     1件でも反映できない下書きがあれば何も書かずに ApplyRefused を送出する。コンテンツの
     人物や台詞表が下書きを書き始めたときから変わっていれば反映できない。新しい人物は
-    必要な台詞表（required_tables）を一緒に選んだときだけ反映でき、未登録の人物の
+    台詞表を選ばなくても反映でき（台詞ファイルは空で作る）、未登録の人物の
     台詞表は人物と一緒にしか反映できない。書き込みに失敗したらすべて元に戻す。
     """
     characters = characters or {}
@@ -1270,15 +1269,8 @@ def apply_drafts(
             if path.exists() or _dialogue_path(content_dir, character).exists():
                 reasons.append(f"{label}：ID {character} はすでに登録されています")
                 continue
-            missing = [
-                f"{command_names(definitions.commands)[command]}・{OUTCOMES[outcome]}"
-                for command, outcome in required_tables(definitions.commands)
-                if TableKey(character, command, outcome) not in selected
-            ]
-            if missing:
-                reasons.append(
-                    f"{label}：必要な台詞も選んでください（{'、'.join(missing)}）"
-                )
+            # 台詞表を選ばなくても、空の台詞ファイルを人物と一緒に作る
+            data[_dialogue_path(content_dir, character)] = {}
         else:
             raw = files[path] = path.read_bytes()
             current = json.loads(raw)
@@ -1446,7 +1438,7 @@ def _command_reasons(
                 f"{label}：元のコマンドが変わっています。下書きを開いて確認してください"
             )
             continue
-        problems = command_problems(draft.command, original, set())
+        problems = command_problems(draft.command, set())
         reasons.extend(f"{label}：{reason}" for _, reason in problems)
         if not problems:
             result[command_id] = content_command(draft.command, current.get(command_id))

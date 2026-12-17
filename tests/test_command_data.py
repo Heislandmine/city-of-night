@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from city_of_night import ActionRecord, Session, game
-from city_of_night.command_data import CommandFormatError, required_tables
+from city_of_night.command_data import CommandFormatError
 from city_of_night.commands import command_menu
 from city_of_night.formatting import detail_lines, play_logged, result_rows
 
@@ -226,20 +226,6 @@ def test_人物の画面に追加したコマンドの台詞表を起こりう�
     assert client.get("/editor/dialogue/akari/touch/failure").status_code == 200
     assert client.get("/editor/dialogue/akari/hug/failure").status_code == 404
     assert client.get("/editor/dialogue/akari/ribbon/failure").status_code == 404
-
-
-def test_必要な台詞は固定文を持たないコマンドの起こりうる成否から導く(tmp_path: Path):
-    talk = json.loads((SAMPLE / "commands.json").read_text(encoding="utf-8"))["talk"]
-    talk["fixed_lines"] = {"success": ["「うん」"]}
-    directory = _with_commands(tmp_path, talk=talk, touch=_TOUCH | {"fixed_lines": {}})
-    commands = game.load_definitions(directory).commands
-
-    assert required_tables(commands) == (
-        ("kiss", "success"),
-        ("kiss", "failure"),
-        ("touch", "success"),
-        ("touch", "failure"),
-    )
 
 
 def test_無効なコマンドはメニューと切り替えから外れ後ろの番号は詰めない(
