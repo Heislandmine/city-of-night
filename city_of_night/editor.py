@@ -23,7 +23,21 @@ from .character_editor import (
     character_text,
     id_problem,
 )
-from .command_data import command_names, game_tables, required_tables
+from .command_data import (
+    CommandFormatError,
+    command_names,
+    game_tables,
+    parse_commands,
+    required_tables,
+)
+from .command_editor import (
+    CommandText,
+    command_from_json,
+    command_json,
+    command_problems,
+    command_text,
+    content_command,
+)
 from .dialogue import (
     ITEMS,
     Condition,
@@ -557,10 +571,23 @@ class RequestKey:
 
 
 @dataclass(frozen=True)
-class Applied:
-    """反映済みで未公開の台詞表、人物（ID）、または依頼。applied_at は最後に反映した日時（ISO 8601）。"""
+class CommandKey:
+    """反映済みの記録でコマンドを人物・依頼と区別するためのコマンドID。"""
 
-    key: TableKey | str | RequestKey
+    id: str
+
+
+type AppliedKey = TableKey | str | RequestKey | CommandKey
+
+
+@dataclass(frozen=True)
+class Applied:
+    """反映済みで未公開の台詞表、人物（ID）、依頼、またはコマンド。
+
+    applied_at は最後に反映した日時（ISO 8601）。
+    """
+
+    key: AppliedKey
     applied_at: str
 
 
@@ -570,6 +597,8 @@ def _record_file(record: Mapping[str, Any]) -> str:
         return f"dialogue/{record['table'].split('/')[0]}.json"
     if "request" in record:
         return "requests.json"
+    if "command" in record:
+        return "commands.json"
     return f"characters/{record['character']}.json"
 
 
@@ -589,6 +618,15 @@ class RequestDraft:
     request: RequestText
     version: int
     original: RequestText | None
+
+
+@dataclass(frozen=True)
+class CommandDraft:
+    """書きかけのコマンド。original は作成時の元のコマンドで、新しいコマンドなら None。"""
+
+    command: CommandText
+    version: int
+    original: CommandText | None
 
 
 class BadId(ValueError):
@@ -618,6 +656,7 @@ class DraftStore:
         self.directory = self.root / "dialogue"
         self._characters = self.root / "characters"
         self._requests = self.root / "requests"
+        self._commands = self.root / "commands"
         # 版の照合から置き換えまでを、同時に届いた保存と混ぜない
         self._lock = Lock()
 
@@ -683,6 +722,8 @@ class DraftStore:
         before_characters: Mapping[str, CharacterText | None] | None = None,
         requests: Mapping[str, int] | None = None,
         before_requests: Mapping[str, RequestText | None] | None = None,
+        commands: Mapping[str, int] | None = None,
+        before_commands: Mapping[str, CommandText | None] | None = None,
     ) -> None:
         """反映した台詞表・人物・依頼を反映済み（未公開）として記録し、その下書きを取り除く。
 
@@ -693,6 +734,8 @@ class DraftStore:
         before_characters = before_characters or {}
         requests = requests or {}
         before_requests = before_requests or {}
+        commands = commands or {}
+        before_commands = before_commands or {}
         at = when.isoformat(timespec="seconds")
         with self._lock:
             by_character: dict[str, dict[str, int]] = {}
@@ -701,6 +744,7 @@ class DraftStore:
             rows = {character: self._read(character) for character in by_character}
             people = {c: self.get_character(c) for c in characters}
             found = {r: self.get_request(r) for r in requests}
+            found_commands = {c: self.get_command(c) for c in commands}
             records = self._read_applied()
             for character in characters:
                 draft = people[character]
@@ -726,6 +770,20 @@ class DraftStore:
                         if old_request is None
                         else request_json(old_request),
                         "after": request_json(request_draft.request),
+                    }
+                )
+            for command_id in commands:
+                command_draft = found_commands[command_id]
+                assert command_draft is not None
+                old_command = before_commands.get(command_id)
+                records.append(
+                    {
+                        "command": command_id,
+                        "applied_at": at,
+                        "before": None
+                        if old_command is None
+                        else command_json(old_command),
+                        "after": command_json(command_draft.command),
                     }
                 )
             for key in versions:
@@ -757,6 +815,10 @@ class DraftStore:
                 request_draft = found[request_id]
                 if request_draft is not None and request_draft.version == version:
                     (self._requests / f"{request_id}.json").unlink()
+            for command_id, version in commands.items():
+                command_draft = found_commands[command_id]
+                if command_draft is not None and command_draft.version == version:
+                    (self._commands / f"{command_id}.json").unlink()
 
     @property
     def _files_path(self) -> Path:
@@ -830,14 +892,16 @@ class DraftStore:
         return json.loads(self._applied_path.read_text(encoding="utf-8"))
 
     def applied(self) -> list[Applied]:
-        """反映済み（未公開）の人物・台詞表・依頼を、最後に反映した日時の新しい順に返す。"""
-        latest: dict[TableKey | str | RequestKey, str] = {}
+        """反映済み（未公開）の人物・台詞表・依頼・コマンドを、最後に反映した日時の新しい順に返す。"""
+        latest: dict[AppliedKey, str] = {}
         for record in self._read_applied():
-            key: TableKey | str | RequestKey
+            key: AppliedKey
             if "table" in record:
                 key = TableKey(*record["table"].split("/"))
             elif "request" in record:
                 key = RequestKey(record["request"])
+            elif "command" in record:
+                key = CommandKey(record["command"])
             else:
                 key = record["character"]
             latest[key] = record["applied_at"]
@@ -953,6 +1017,62 @@ class DraftStore:
                     "original": None
                     if draft.original is None
                     else request_json(draft.original),
+                },
+            )
+            return draft
+
+    def get_command(self, command_id: str) -> CommandDraft | None:
+        if not ID_PATTERN.fullmatch(command_id):
+            return None
+        path = self._commands / f"{command_id}.json"
+        if not path.is_file():
+            return None
+        return _command_draft(json.loads(path.read_text(encoding="utf-8")))
+
+    def command_drafts(self) -> dict[str, CommandDraft]:
+        """コマンドの下書きをIDごとに返す。"""
+        if not self._commands.is_dir():
+            return {}
+        return {
+            path.stem: _command_draft(json.loads(path.read_text(encoding="utf-8")))
+            for path in sorted(self._commands.glob("*.json"))
+        }
+
+    def save_command(
+        self,
+        command_id: str,
+        text: CommandText,
+        version: int,
+        original: CommandText | None,
+        *,
+        taken: set[str] | None = None,
+    ) -> CommandDraft:
+        """開いた時点の版 version が最新ならコマンドの下書きを保存する。
+
+        新しいコマンドでは taken に登録済みのIDと切り替えのコマンドIDを渡し、IDの形式と、
+        それらや下書きのIDとの重複を確かめる（使えなければ BadId）。古い版なら
+        StaleDraft を送出する。
+        """
+        with self._lock:
+            if taken is not None:
+                problem = id_problem(command_id, taken | set(self.command_drafts()))
+                if problem is not None:
+                    raise BadId(problem)
+            current = self.get_command(command_id)
+            if version != (current.version if current else 0):
+                raise StaleDraft(None)
+            draft = CommandDraft(
+                text, version + 1, current.original if current else original
+            )
+            self._commands.mkdir(parents=True, exist_ok=True)
+            write_json(
+                self._commands / f"{command_id}.json",
+                {
+                    "command": command_json(draft.command),
+                    "version": draft.version,
+                    "original": None
+                    if draft.original is None
+                    else command_json(draft.original),
                 },
             )
             return draft
@@ -1075,13 +1195,14 @@ def apply_drafts(
     selected: Mapping[TableKey, int],
     characters: Mapping[str, int] | None = None,
     requests: Mapping[str, int] | None = None,
+    commands: Mapping[str, int] | None = None,
 ) -> tuple[Definitions, tuple[Path, ...]]:
     """選んだ人物・台詞表・依頼の下書きをコンテンツに書き、読み直した定義と書いたファイルを返す。
 
     下書きは消さない。
 
     selected は選んだ台詞表、characters は選んだ人物、requests は選んだ依頼と、それぞれ
-    反映画面を開いた時点の下書きの版。依頼は反映後の依頼全体で参照切れと前提の循環を
+    反映画面を開いた時点の下書きの版（commands は選んだコマンド）。依頼は反映後の依頼全体で参照切れと前提の循環を
     確かめ、対象人物は登録済みか一緒に選んだ新しい人物に限る。
     1件でも反映できない下書きがあれば何も書かずに ApplyRefused を送出する。コンテンツの
     人物や台詞表が下書きを書き始めたときから変わっていれば反映できない。新しい人物は
@@ -1172,6 +1293,9 @@ def apply_drafts(
             content_dir, definitions, drafts, requests or {}, new, files, data
         )
     )
+    reasons.extend(
+        _command_reasons(content_dir, definitions, drafts, commands or {}, files, data)
+    )
     if reasons:
         raise ApplyRefused(*reasons)
     written: list[Path] = []
@@ -1249,6 +1373,71 @@ def _request_reasons(
         result[request_id] = content_request(text, current.get(request_id))
     data[path] = result
     return reasons
+
+
+def _command_reasons(
+    content_dir: Path,
+    definitions: Definitions,
+    drafts: DraftStore,
+    commands: Mapping[str, int],
+    files: dict[Path, bytes | None],
+    data: dict[Path, Any],
+) -> list[str]:
+    """選んだコマンドを反映できない理由。反映できるコマンドは data の commands.json に入れる。
+
+    最後に、今の commands.json に選んだ下書きを当てはめた全体を読み込みと同じ検証にかける。
+    """
+    if not commands:
+        return []
+    path = content_dir / "commands.json"
+    raw = files[path] = path.read_bytes()
+    current: dict[str, Any] = json.loads(raw)
+    found = drafts.command_drafts()
+    reasons: list[str] = []
+    result = dict(current)
+    for command_id, version in commands.items():
+        draft = found.get(command_id)
+        name = draft.command.name.strip() if draft else ""
+        label = f"コマンド：{name or command_id}"
+        if draft is None:
+            reasons.append(f"{label}：下書きがありません")
+            continue
+        if draft.version != version:
+            reasons.append(
+                f"{label}：開いた後に下書きが保存されています。もう一度確認してください"
+            )
+            continue
+        registered = command_id in definitions.commands
+        if not registered and command_id in current:
+            reasons.append(f"{label}：ID {command_id} はすでに登録されています")
+            continue
+        original = _file_command(command_id, current.get(command_id))
+        if draft.original != original:
+            reasons.append(
+                f"{label}：元のコマンドが変わっています。下書きを開いて確認してください"
+            )
+            continue
+        problems = command_problems(draft.command, original, set())
+        reasons.extend(f"{label}：{reason}" for _, reason in problems)
+        if not problems:
+            result[command_id] = content_command(draft.command, current.get(command_id))
+    if not reasons:
+        try:
+            parse_commands(result)
+        except CommandFormatError as error:
+            reasons.append(f"反映後のコマンド：{error}")
+    data[path] = result
+    return reasons
+
+
+def _file_command(command_id: str, data: object) -> CommandText | None:
+    """commands.json の1件を入力欄の値にする。なければ None、読めなければ空の値。"""
+    if data is None:
+        return None
+    try:
+        return command_text(parse_commands({command_id: data})[command_id])
+    except CommandFormatError:
+        return CommandText()
 
 
 def problem_text(field: str, reason: str) -> str:
@@ -1441,4 +1630,13 @@ def _request_draft(row: dict[str, Any]) -> RequestDraft:
         request_from_json(row["request"]),
         row["version"],
         None if original is None else request_from_json(original),
+    )
+
+
+def _command_draft(row: dict[str, Any]) -> CommandDraft:
+    original = row["original"]
+    return CommandDraft(
+        command_from_json(row["command"]),
+        row["version"],
+        None if original is None else command_from_json(original),
     )

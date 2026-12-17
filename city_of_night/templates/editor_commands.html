@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>コマンドの編集</h1>
+<p><a class="dialogue-item" href="{{ root }}/editor/commands/new"><span>新しいコマンド</span></a></p>
+<ul class="dialogue-list">
+{% for command_id, name, drafted, registered, disabled in commands %}<li><a class="dialogue-item" href="{{ root }}/editor/commands/{{ command_id }}"><span>{{ name }}（{{ command_id }}）</span>{% if not registered %}<span class="draft-mark">未登録</span>{% endif %}{% if disabled %}<span class="draft-mark">無効</span>{% endif %}{% if drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>
+{% endfor %}</ul>
+<nav class="editor-nav">
+<a href="{{ root }}/editor/apply">ゲームに反映</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}

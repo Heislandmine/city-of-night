@@ -10,9 +10,9 @@
 <p>{{ message }}</p>
 {% if reasons %}<ul>{% for reason in reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
 </section>{% endif %}
-<p class="editor-hint">完成した下書きを選んで、選択中のコンテンツに書き込みます。選ばなかった下書きと未完成の下書きは残ります。新しい人物は必要な台詞と一緒に、新しい人物の依頼はその人物と一緒に選んでください。セッション中は反映できません。</p>
+<p class="editor-hint">完成した下書きを選んで、選択中のコンテンツに書き込みます。選ばなかった下書きと未完成の下書きは残ります。新しい人物は必要な台詞と一緒に、新しい人物の依頼はその人物と一緒に選んでください。新しいコマンドの台詞表は、コマンドを反映してから人物の画面で作ります。セッション中は反映できません。</p>
 <form id="apply-form" method="post" action="{{ root }}/editor/apply">
-{% if characters or drafts or requests %}<ul class="apply-list">
+{% if characters or drafts or requests or commands %}<ul class="apply-list">
 {% for key, label, draft, problems in characters %}<li>
 {% if problems %}<p class="apply-incomplete">{{ label }}（未完成）</p>
 <ul class="problems">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
@@ -33,6 +33,13 @@
 {% else %}<label class="apply-choice"><input type="checkbox" name="request" value="{{ key }}"><span>{{ label }}</span></label>{% endif %}
 <input type="hidden" name="version-request-{{ key }}" value="{{ draft.version }}">
 </li>
+{% endfor %}
+{% for key, label, draft, problems in commands %}<li>
+{% if problems %}<p class="apply-incomplete">{{ label }}（未完成）</p>
+<ul class="problems">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+{% else %}<label class="apply-choice"><input type="checkbox" name="command" value="{{ key }}"><span>{{ label }}</span></label>{% endif %}
+<input type="hidden" name="version-command-{{ key }}" value="{{ draft.version }}">
+</li>
 {% endfor %}</ul>
 <button type="submit">選んだ下書きを反映</button>
 {% else %}<p class="empty">下書きはありません</p>{% endif %}
@@ -47,6 +54,7 @@
 <a href="{{ root }}/editor/dialogue">台詞の一覧へ</a>
 <a href="{{ root }}/editor/characters">人物の一覧へ</a>
 <a href="{{ root }}/editor/requests">依頼の一覧へ</a>
+<a href="{{ root }}/editor/commands">コマンドの一覧へ</a>
 <a href="{{ root }}/">ゲームに戻る</a>
 </nav>
 </main>

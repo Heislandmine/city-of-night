@@ -409,3 +409,48 @@ def test_スマホで反映した差分を横スクロールなしに公開前�
             assert problems == []
         finally:
             context.close()
+
+
+@pytest.mark.parametrize("viewport", ["スマートフォン標準"])
+def test_スマホで新しいコマンドを書いて保存し反映するとセッションのメニューに出る(
+    browser: Browser, tmp_path: Path, viewport
+):
+    from .test_browser import _command, _start_session
+
+    size = VIEWPORTS[viewport]
+    content = Path(shutil.copytree(SAMPLE, tmp_path / "content"))
+    with _serve(tmp_path, "--content-dir", str(content)) as url:
+        context = _new_context(browser, viewport)
+        page = context.new_page()
+        problems = _watch(page)
+        try:
+            page.goto(f"{url}/title")
+            _press(page.get_by_role("link", name="コマンドの編集"), True)
+            _press(page.get_by_role("link", name="新しいコマンド"), True)
+            page.get_by_label("ID").fill("hug")
+            page.get_by_label("名前").fill("ハグ")
+            page.get_by_label("カテゴリ").select_option(label="基本")
+            page.get_by_label("ムードの直接効果").fill("15")
+            page.get_by_label("成功の固定文 候補1").fill("「あったかい」")
+            _assert_fits(page, size["width"])
+            _press(page.get_by_role("button", name="下書き保存"), True)
+            expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+            page.reload()
+            expect(page.get_by_label("名前")).to_have_value("ハグ")
+
+            page.goto(f"{url}/title")
+            _press(page.get_by_role("link", name="ゲームに反映"), True)
+            _press(page.get_by_role("checkbox", name="コマンド：ハグ"), True)
+            _press(page.get_by_role("button", name="選んだ下書きを反映"), True)
+            expect(page.get_by_role("status")).to_contain_text("反映しました")
+            applied = page.get_by_role("region", name="反映済み（未公開）")
+            expect(applied).to_contain_text("コマンド：ハグ")
+            commands = json.loads((content / "commands.json").read_text("utf-8"))
+            assert commands["hug"]["mood"] == 15
+
+            _start_session(page, url, True)
+            expect(_command(page, 3)).to_contain_text("ハグ")
+            _assert_fits(page, size["width"])
+            assert problems == []
+        finally:
+            context.close()
