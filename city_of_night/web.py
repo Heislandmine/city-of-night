@@ -43,6 +43,7 @@ from .commands import FINISH, command_menu, find_item
 from .editor import (
     OUTCOMES,
     SELECT_FILTERS,
+    SESSION_VALUE_FILTERS,
     TEMPLATE_TABLE,
     VALUE_FILTERS,
     VALUE_LABELS,
@@ -371,6 +372,9 @@ def create_app(
                 "lines": find_lines(definitions, query),
                 "choices": filter_choices(definitions),
                 "value_labels": VALUE_LABELS,
+                "session_values": SESSION_VALUE_FILTERS,
+                # 入力した値が隠れないよう、どれかに値があれば欄を開いて表示する
+                "session_open": any(query[name] for name in SESSION_VALUE_FILTERS),
                 "query": query,
                 "drafted": drafts.keys(definitions.dialogues),
             },

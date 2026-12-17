@@ -3,6 +3,7 @@
 公開先には一時的なローカルGitリポジトリを使い、サンプルの複製をコミットしてから反映する。
 """
 
+import json
 import re
 import shutil
 import subprocess
@@ -484,3 +485,37 @@ def test_送信先のupstreamがなければ理由を示しコミットしない
     assert response.status_code == 409
     assert "送信先（upstream）が設定されていないため公開できません" in response.text
     assert _git_state(content.parent) == before
+
+
+def test_セッション中の値の条件を反映するとゲームがその値で口上を選び公開できる(
+    tmp_path: Path,
+):
+    content = _repo(tmp_path)
+    repo = content.parent
+    remote = _remote(tmp_path, repo)
+    client = _client(tmp_path, content)
+    loving = "「あなたといると、時間が止まればいいのにって思う」"
+    # 規則1（開始時の好感度80以上）を、会話の効果を反映した後のムード60以上に変える
+    _apply_table(
+        client,
+        AKARI_TABLE,
+        **{"rule-1-cond-1-item": "mood", "rule-1-cond-1-min": "60"},
+    )
+    client.post("/new")
+    client.post("/accept/akari1")
+    client.post("/session/start")
+
+    page = client.post("/session/action/talk").text
+
+    assert loving in page
+
+    response = _publish(client)
+
+    assert response.status_code == 200, response.text
+    pushed = _git(remote, "rev-parse", _branch(repo)).strip()
+    published = json.loads(
+        _git(remote, "show", f"{pushed}:content/dialogue/akari.json")
+    )
+    assert published["talk"]["success"]["rules"][0]["conditions"] == [
+        {"item": "mood", "min": 60}
+    ]

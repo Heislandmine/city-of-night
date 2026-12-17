@@ -5,7 +5,16 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 _ABILITY_PARTS = "BCVAM"
-ITEMS = ("affection", *(f"ability.{part}" for part in _ABILITY_PARTS))
+# セッション開始時の永続状態の値の判定項目
+START_ITEMS = ("affection", *(f"ability.{part}" for part in _ABILITY_PARTS))
+# 口上を選ぶ直前のセッション状態の値の判定項目
+SESSION_ITEMS = (
+    "mood",
+    "stamina",
+    "lubrication",
+    *(f"pleasure.{part}" for part in _ABILITY_PARTS),
+)
+ITEMS = START_ITEMS + SESSION_ITEMS
 
 
 @dataclass(frozen=True)
@@ -16,11 +25,11 @@ class Condition:
     min: float | None = None
     max: float | None = None
 
-    def matches(self, affection: float, ability_levels: Mapping[str, int]) -> bool:
-        if self.item == "affection":
-            value = affection
-        else:
-            value = ability_levels[self.item.removeprefix("ability.")]
+    def matches(self, values: Mapping[str, float]) -> bool:
+        """values は判定項目 → 値。値のない判定項目の条件は一致しない。"""
+        value = values.get(self.item)
+        if value is None:
+            return False
         return (self.min is None or value >= self.min) and (
             self.max is None or value <= self.max
         )
@@ -39,11 +48,10 @@ class LineTable:
     rules: tuple[Rule, ...]
     default: tuple[str, ...]
 
-    def candidates(
-        self, affection: float, ability_levels: Mapping[str, int]
-    ) -> tuple[str, ...]:
+    def candidates(self, values: Mapping[str, float]) -> tuple[str, ...]:
+        """values は判定項目 → 値。値のない判定項目の条件を持つ規則は飛ばす。"""
         for rule in self.rules:
-            if all(c.matches(affection, ability_levels) for c in rule.conditions):
+            if all(c.matches(values) for c in rule.conditions):
                 return rule.lines
         return self.default
 

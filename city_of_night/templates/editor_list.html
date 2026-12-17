@@ -1,14 +1,22 @@
 {% extends "layout.html" %}
 {% set select_names = {"character": "人物", "command": "コマンド", "outcome": "成否"} %}
+{% macro value_input(name, label, mode="numeric") %}<p><label for="filter-{{ name }}">{{ label }}</label>
+<input id="filter-{{ name }}" name="{{ name }}" type="number" inputmode="{{ mode }}" step="any" value="{{ query[name] }}"></p>{% endmacro %}
 {% block main %}
 <main id="screen" class="editor">
 <h1>台詞の編集</h1>
 <form class="filters" method="get" action="{{ root }}/editor/dialogue">
 {% for name, label in select_names.items() %}<p><label for="filter-{{ name }}">{{ label }}</label>
 <select id="filter-{{ name }}" name="{{ name }}"><option value="">すべて</option>{% for value, text in choices[name].items() %}<option value="{{ value }}"{% if query[name] == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></p>
-{% endfor %}{% for name, label in value_labels.items() %}<p><label for="filter-{{ name }}">{{ label }}</label>
-<input id="filter-{{ name }}" name="{{ name }}" type="number" inputmode="numeric" step="any" value="{{ query[name] }}"></p>
+{% endfor %}{% for name, label in value_labels.items() if name not in session_values %}{{ value_input(name, label) }}
 {% endfor %}<p class="filters-hint">好感度とアビリティは、セッション開始時の値を入れるとその値で使われる台詞に絞り込みます。</p>
+<details class="session-values"{% if session_open %} open{% endif %}>
+<summary>セッション中の値</summary>
+<div class="session-values-fields">
+{% for name in session_values %}{{ value_input(name, value_labels[name], "decimal") }}
+{% endfor %}<p class="filters-hint">口上を選ぶ直前のムード・体力・潤滑・累積快感の値を入れると、その値で使われる台詞に絞り込みます。</p>
+</div>
+</details>
 <button type="submit">絞り込む</button>
 </form>
 <p class="count">{{ lines | length }}件</p>

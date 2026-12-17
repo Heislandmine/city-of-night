@@ -306,8 +306,6 @@ class Session:
             response = self._switch(action, switch)
         else:
             response = self._respond(action, definition, power, tier)
-        if action.success:
-            self._change_stamina(action.command_id)
         self.history += (action,)
         return replace(response, automatic=automatic)
 
@@ -359,6 +357,8 @@ class Session:
         else:
             self.equipped += (switch.name,)
             line = f"「{switch.name}をつけたよ」"
+        # 口上を選ぶ前に体力を増減し、体力の条件を増減後の値で判定する。
+        self._change_stamina(action.command_id)
         line = self._choose(action.command_id, "success", (line,))
         return Response(
             action, line, TurnDetails(None, None, _parts(), 1, _parts(1), 0, 0, 0)
@@ -368,10 +368,23 @@ class Session:
         """人物の台詞表から口上を選ぶ。台詞表がなければ固定文から選ぶ。"""
         table = self.dialogue.get(command_id, {}).get(outcome)
         if table is not None:
-            fixed = table.candidates(
-                self.character.affection, self.character.ability_levels
-            )
+            fixed = table.candidates(self._condition_values())
         return self.choose_line(fixed)
+
+    def _condition_values(self) -> dict[str, float]:
+        """台詞の規則の判定項目の値。好感度とアビリティは開始時、ほかは今の値。"""
+        values: dict[str, float] = {
+            "affection": self.character.affection,
+            "mood": self.mood,
+            "lubrication": self.lubrication,
+        }
+        for part, level in self.character.ability_levels.items():
+            values[f"ability.{part}"] = level
+        for part, value in self.pleasure.items():
+            values[f"pleasure.{part}"] = value
+        if self.stamina is not None:
+            values["stamina"] = self.stamina
+        return values
 
     def _apply(
         self, command: CommandDefinition, success: bool, tier: Tier | None
@@ -429,6 +442,9 @@ class Session:
         tier: Tier | None,
     ) -> Response:
         details = replace(self._apply(command, action.success, tier), power=power)
+        # 口上を選ぶ前に成功時の体力を増減し、体力の条件を増減後の値で判定する。
+        if action.success:
+            self._change_stamina(action.command_id)
         outcome = "success" if action.success else "failure"
         line = self._choose(
             command.command_id, outcome, command.fixed_lines.get(outcome, ())
