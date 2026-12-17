@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from city_of_night.web import create_app
 
 from .content import SAMPLE
-from .test_character_editor import REQUIRED, _ready_haru
+from .test_character_editor import TALK_AND_KISS, _ready_haru
 from .test_editor import _form
 
 FORM = "request-editor"
@@ -265,7 +265,7 @@ def test_新しい人物の依頼を反映し受注して全目標を達成し�
     page = client.get("/editor/apply").text
     assert 'name="request" value="haru1"' in page
     assert "依頼：花の市（新しい依頼）" in page
-    response = _apply(client, ["haru"], REQUIRED, ["haru1", "haru2"])
+    response = _apply(client, ["haru"], TALK_AND_KISS, ["haru1", "haru2"])
 
     assert response.status_code == 200, response.text
     assert "依頼：花束の配達" in response.text
@@ -328,7 +328,7 @@ def test_参照切れや前提の循環や不正な数値のある選び方は�
         ),
         (
             ["haru"],
-            REQUIRED,
+            TALK_AND_KISS,
             ["haru2"],
             "依頼：花束の配達：前提依頼 haru1 がありません",
         ),
@@ -402,7 +402,7 @@ def test_登録済みの依頼を反映すると変えた依頼だけが入り�
         replace(source, target)
 
     monkeypatch.setattr(os, "replace", fail_on_requests)
-    failed = _apply(client, ["haru"], REQUIRED, ["akari1"])
+    failed = _apply(client, ["haru"], TALK_AND_KISS, ["akari1"])
     monkeypatch.undo()
     assert failed.status_code == 503
     assert _snapshot(content) == before
@@ -490,7 +490,7 @@ def test_進行中のゲームにも反映した新しい人物と依頼が加�
     _ready_haru(client)
     _save_new(client, character="haru")
 
-    response = _apply(client, ["haru"], REQUIRED, ["haru1"])
+    response = _apply(client, ["haru"], TALK_AND_KISS, ["haru1"])
 
     assert response.status_code == 200, response.text
     assert "花の市" in client.get("/").text

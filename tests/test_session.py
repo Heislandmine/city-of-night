@@ -539,6 +539,19 @@ def test_自動実行の台詞表があれば装着中のターンの自動の�
     assert lines == {"perfume": "「甘い香り」", "light": "「落ち着く明るさだね」"}
 
 
+def test_台詞表も固定文もない行動は口上を出さずに結果を返す():
+    session = start_session(SAMPLE)
+    session.dialogue = MappingProxyType({})
+    session.choose_line = lambda lines: lines[0]
+
+    kiss = session.play_turn("キス")
+    talk = session.play_turn("会話")
+
+    assert (kiss.line, kiss.action.success) == ("", False)
+    assert (talk.line, talk.action.success) == ("", True)
+    assert session.history == (kiss.action, talk.action)
+
+
 def test_台詞表のない行動は人物によらない固定文の口上のまま():
     session = start_session(SAMPLE)
     _with_tables(session, {"equip_perfume": ([], ["「つけてみた」"])})

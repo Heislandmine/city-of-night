@@ -1,4 +1,4 @@
-"""人物を編集・追加し、必要な台詞と一緒に反映する（#80）。書き込みはサンプルの一時コピーで確かめる。"""
+"""人物を編集・追加し、台詞表と一緒に、または単独で反映する（#80、#121）。書き込みはサンプルの一時コピーで確かめる。"""
 
 import json
 import os
@@ -235,7 +235,7 @@ def test_プレビューは未保存の入力を依頼一覧の対象者と同�
     assert client.get("/editor/characters/haru").status_code == 404
 
 
-REQUIRED = ("haru/talk/success", "haru/kiss/success", "haru/kiss/failure")
+TALK_AND_KISS = ("haru/talk/success", "haru/kiss/success", "haru/kiss/failure")
 
 
 def _write_dialogue(client: TestClient, path: str, line: str) -> None:
@@ -246,7 +246,7 @@ def _write_dialogue(client: TestClient, path: str, line: str) -> None:
     assert response.status_code == 200, response.text
 
 
-def test_未登録の人物の画面で必要な台詞のひな形を案内し台詞表の下書きを書ける(
+def test_未登録の人物の画面でゲームが使う台詞表のひな形を案内し台詞表の下書きを書ける(
     tmp_path: Path,
 ):
     content = _copy(tmp_path)
@@ -256,11 +256,14 @@ def test_未登録の人物の画面で必要な台詞のひな形を案内し�
 
     page = client.get("/editor/characters/haru").text
     links = re.findall(r'href="/editor/dialogue/([^"]+)"><span>([^<]*)</span>', page)
-    assert links == [
+    assert links[:4] == [
         ("haru/talk/success", "ハル・会話・成功"),
         ("haru/kiss/success", "ハル・キス・成功"),
         ("haru/kiss/failure", "ハル・キス・失敗"),
+        ("haru/equip_perfume/success", "ハル・香水装着・成功"),
     ]
+    assert ("haru/bgm/success", "ハル・BGM・成功") in links
+    assert len(links) == 15
     template = client.get("/editor/dialogue/haru/talk/success")
     assert template.status_code == 200
     assert "ハル・会話・成功" in template.text
@@ -279,9 +282,9 @@ def test_未登録の人物の画面で必要な台詞のひな形を案内し�
 
 
 def _ready_haru(client: TestClient) -> None:
-    """ハルと必要な台詞をすべて完成させて下書きにする。"""
+    """ハルと会話・キスの台詞表をすべて完成させて下書きにする。"""
     _new(client)
-    for path in REQUIRED:
+    for path in TALK_AND_KISS:
         _write_dialogue(client, path, f"「{path}」")
 
 
@@ -295,7 +298,7 @@ def _apply(client: TestClient, characters=(), tables=()):
     )
 
 
-def test_新しい人物を必要な台詞と一緒に反映すると再起動せずに定義に加わり下書きが片付く(
+def test_新しい人物を台詞表と一緒に反映すると再起動せずに定義に加わり下書きが片付く(
     tmp_path: Path,
 ):
     content = _copy(tmp_path)
@@ -304,7 +307,7 @@ def test_新しい人物を必要な台詞と一緒に反映すると再起動�
 
     page = client.get("/editor/apply").text
     assert 'name="character" value="haru"' in page
-    response = _apply(client, ["haru"], REQUIRED)
+    response = _apply(client, ["haru"], TALK_AND_KISS)
 
     assert response.status_code == 200, response.text
     assert "反映しました" in response.text
@@ -345,6 +348,42 @@ def test_新しい人物を必要な台詞と一緒に反映すると再起動�
     assert restarted.get("/").status_code == 200
 
 
+def test_新しい人物は台詞表を選ばずに単独で反映でき空の台詞ファイルを作る(
+    tmp_path: Path,
+):
+    content = _copy(tmp_path)
+    client = _client(tmp_path, content)
+    _new(client)
+
+    response = _apply(client, ["haru"])
+
+    assert response.status_code == 200, response.text
+    assert "反映しました" in response.text
+    profile = json.loads((content / "characters" / "haru.json").read_text("utf-8"))
+    assert profile["profile"]["name"] == "ハル"
+    assert (content / "dialogue" / "haru.json").read_text("utf-8") == "{}\n"
+    assert "未登録" not in client.get("/editor/characters").text
+    restarted = _client(tmp_path, content)
+    assert "人物：ハル" in restarted.get("/editor/apply").text
+    restarted.post("/new")
+    assert restarted.get("/").status_code == 200
+
+
+def test_新しい人物と一緒に装着の台詞表だけを反映できる(tmp_path: Path):
+    content = _copy(tmp_path)
+    client = _client(tmp_path, content)
+    _new(client)
+    _write_dialogue(client, "haru/equip_perfume/success", "「いい匂い」")
+
+    response = _apply(client, ["haru"], ["haru/equip_perfume/success"])
+
+    assert response.status_code == 200, response.text
+    dialogue = json.loads((content / "dialogue" / "haru.json").read_text("utf-8"))
+    assert dialogue == {
+        "equip_perfume": {"success": {"rules": [], "default": ["「いい匂い」"]}}
+    }
+
+
 def _snapshot(content: Path) -> dict[str, bytes]:
     return {
         str(p.relative_to(content)): p.read_bytes()
@@ -379,7 +418,7 @@ def test_未完成の人物は下書きに残したまま別の完成した台�
     assert form["default-line-1"] == "「いらっしゃいませ」"
 
 
-def test_人物と必要な台詞が揃わない選び方は理由を示して何も書き込まない(
+def test_未登録の人物の台詞表を人物なしや未完成で選ぶと理由を示して何も書き込まない(
     tmp_path: Path,
 ):
     content = _copy(tmp_path)
@@ -388,22 +427,13 @@ def test_人物と必要な台詞が揃わない選び方は理由を示して�
     _write_dialogue(client, "akari/kiss/failure", "「また今度ね」")
     before = _snapshot(content)
 
-    for characters, tables, reason in (
-        (
-            ["haru"],
-            ["haru/talk/success", "akari/kiss/failure"],
-            "人物：ハル：必要な台詞も選んでください（キス・成功、キス・失敗）",
-        ),
-        (
-            [],
-            ["haru/talk/success", "akari/kiss/failure"],
-            "ハル・会話・成功：人物が登録されていません。人物も選んでください",
-        ),
-    ):
-        response = _apply(client, characters, tables)
-        assert response.status_code == 409
-        assert reason in response.text
-        assert _snapshot(content) == before
+    response = _apply(client, [], ["haru/talk/success", "akari/kiss/failure"])
+    assert response.status_code == 409
+    assert (
+        "ハル・会話・成功：人物が登録されていません。人物も選んでください"
+        in response.text
+    )
+    assert _snapshot(content) == before
 
     _new(client, id="natsu", name="ナツ")
     for path in ("natsu/talk/success", "natsu/kiss/success"):
@@ -485,7 +515,7 @@ def test_途中で書き込めないと新しく作ったファイルを消し�
         replace(source, target)
 
     monkeypatch.setattr(os, "replace", fail_on_character)
-    response = _apply(client, ["haru"], REQUIRED)
+    response = _apply(client, ["haru"], TALK_AND_KISS)
     monkeypatch.undo()
 
     assert response.status_code == 503
@@ -494,7 +524,7 @@ def test_途中で書き込めないと新しく作ったファイルを消し�
     assert "未登録" in client.get("/editor/characters").text
     restarted = _client(tmp_path, content)
     assert 'name="character" value="haru"' in restarted.get("/editor/apply").text
-    assert _apply(restarted, ["haru"], REQUIRED).status_code == 200
+    assert _apply(restarted, ["haru"], TALK_AND_KISS).status_code == 200
     assert (content / "characters" / "haru.json").exists()
 
 

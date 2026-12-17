@@ -365,11 +365,14 @@ class Session:
         )
 
     def _choose(self, command_id: str, outcome: str, fixed: Sequence[str]) -> str:
-        """人物の台詞表から口上を選ぶ。台詞表がなければ固定文から選ぶ。"""
+        """人物の台詞表から口上を選ぶ。台詞表がなければ固定文から選ぶ。
+
+        どちらもなければ口上を出さない（空文字）。
+        """
         table = self.dialogue.get(command_id, {}).get(outcome)
         if table is not None:
             fixed = table.candidates(self._condition_values())
-        return self.choose_line(fixed)
+        return self.choose_line(fixed) if fixed else ""
 
     def _condition_values(self) -> dict[str, float]:
         """台詞の規則の判定項目の値。好感度とアビリティは開始時、ほかは今の値。"""

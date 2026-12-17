@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from city_of_night.web import create_app
 
 from .content import SAMPLE
-from .test_character_editor import REQUIRED, _apply, _ready_haru
+from .test_character_editor import TALK_AND_KISS, _apply, _ready_haru
 from .test_editor import _form
 
 AKARI_TABLE = "/editor/dialogue/akari/talk/success"
@@ -109,7 +109,7 @@ def test_複数回の反映をまとめて新しい人物の新規ファイル�
     client = _client(tmp_path, content)
     _apply_table(client, AKARI_TABLE, **{"default-line-1": "「一回目」"})
     _ready_haru(client)
-    response = _apply(client, characters=["haru"], tables=REQUIRED)
+    response = _apply(client, characters=["haru"], tables=TALK_AND_KISS)
     assert response.status_code == 200, response.text
 
     page = client.get("/editor/publish").text

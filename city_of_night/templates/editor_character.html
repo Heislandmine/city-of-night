@@ -46,9 +46,9 @@
 <button type="submit" name="op" value="save">下書き保存</button>
 </div>
 </form>
-{% if templates %}<section class="templates" aria-label="必要な台詞">
-<h2>必要な台詞</h2>
-<p class="editor-hint">ゲームに反映するには、次の台詞をすべて書いて人物と一緒に反映してください。</p>
+{% if templates %}<section class="templates" aria-label="台詞">
+<h2>台詞</h2>
+<p class="editor-hint">書いた台詞表は人物と一緒に反映できます。台詞表がなくても人物だけで反映でき、未作成の台詞表はコマンドの固定文を使います（固定文もなければ口上は出ません）。</p>
 <ul class="dialogue-list">{% for key, label, drafted in templates %}<li><a class="dialogue-item" href="{{ root }}/editor/dialogue/{{ key.path }}"><span>{{ label }}</span>{% if drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>{% endfor %}</ul>
 </section>{% endif %}
 {% if tables %}<section class="templates" aria-label="台詞">

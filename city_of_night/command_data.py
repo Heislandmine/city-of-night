@@ -233,31 +233,13 @@ def command_names(commands: Mapping[str, CommandDefinition]) -> dict[str, str]:
     return names
 
 
-def _all_tables(
+def game_tables(
     commands: Mapping[str, CommandDefinition],
-) -> list[tuple[str, str]]:
+) -> tuple[tuple[str, str], ...]:
+    """ゲームが使う台詞表。command_names の順に、各コマンドの起こりうる成否を並べる。"""
     tables: list[tuple[str, str]] = []
     for command_id in command_names(commands):
         command = commands.get(command_id)
         outcomes = ("success",) if command is None else command.outcomes
         tables += [(command_id, outcome) for outcome in outcomes]
-    return tables
-
-
-def required_tables(
-    commands: Mapping[str, CommandDefinition],
-) -> tuple[tuple[str, str], ...]:
-    """必要な台詞：固定文を持たないコマンドの、起こりうる成否の台詞表。"""
-    return tuple(
-        (command_id, outcome)
-        for command_id, outcome in _all_tables(commands)
-        if command_id in commands and outcome not in commands[command_id].fixed_lines
-    )
-
-
-def game_tables(
-    commands: Mapping[str, CommandDefinition],
-) -> tuple[tuple[str, str], ...]:
-    """ゲームが使う台詞表。必要な台詞を先に、残りを command_names の順に並べる。"""
-    required = required_tables(commands)
-    return required + tuple(t for t in _all_tables(commands) if t not in required)
+    return tuple(tables)

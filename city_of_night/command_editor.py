@@ -220,19 +220,10 @@ def shown_names(text: CommandText) -> tuple[str, ...]:
     return (name,)
 
 
-def _fixed_problems(
-    text: CommandText, outcome: str, original: CommandText | None
-) -> list[str]:
+def _fixed_problems(text: CommandText, outcome: str) -> list[str]:
     label = OUTCOME_LABELS[outcome]
     lines = text.fixed(outcome)
     if not lines:
-        # 登録済みで元から固定文のない成否は、必要な台詞のまま空でよい
-        if (
-            original is not None
-            and outcome in original.outcomes
-            and not original.fixed(outcome)
-        ):
-            return []
         return [f"{label}の固定文を1件以上入力してください"]
     return [
         f"{label}の固定文 候補{n}が空です"
@@ -241,13 +232,10 @@ def _fixed_problems(
     ]
 
 
-def command_problems(
-    text: CommandText, original: CommandText | None, others: set[str]
-) -> list[tuple[str, str]]:
+def command_problems(text: CommandText, others: set[str]) -> list[tuple[str, str]]:
     """ゲームに反映できない理由を、入力欄の名前（tier-2 など）との組で入力欄の順に返す。
 
-    original はコンテンツにある元のコマンド（新しいコマンドは None）、others はほかの
-    コマンドの表示名（切り替えの名前を含む）。
+    others はほかのコマンドの表示名（切り替えの名前を含む）。
     """
     problems: list[tuple[str, str]] = []
     if not text.name.strip():
@@ -282,8 +270,7 @@ def command_problems(
         problems.append(("stamina", "体力の増減が整数ではありません"))
     for outcome in text.outcomes:
         problems.extend(
-            (f"fixed-{outcome}", reason)
-            for reason in _fixed_problems(text, outcome, original)
+            (f"fixed-{outcome}", reason) for reason in _fixed_problems(text, outcome)
         )
     return problems
 
