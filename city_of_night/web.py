@@ -20,12 +20,10 @@ from .character_editor import (
     character_text,
     parse_character_form,
 )
+from .command_data import command_names, game_tables, required_tables
 from .commands import FINISH, command_menu, find_item
 from .editor import (
-    COMMANDS,
-    GAME_TABLES,
     OUTCOMES,
-    REQUIRED_TABLES,
     SELECT_FILTERS,
     TEMPLATE_TABLE,
     VALUE_FILTERS,
@@ -270,7 +268,7 @@ def create_app(
             return session_page(request, game, message, 503)
         log.clear()
         context: dict[str, object] = {
-            "rows": list(result_rows(before, after)),
+            "rows": list(result_rows(before, after, session.command_definitions)),
             "forced": forced,
             "contract": game.current_contract(),
         }
@@ -394,9 +392,9 @@ def create_app(
         if table is not None:
             return table_text(table)
         tables = (
-            GAME_TABLES
+            game_tables(definitions.commands)
             if key.character in definitions.characters
-            else REQUIRED_TABLES
+            else required_tables(definitions.commands)
             if draft_name(key.character) is not None
             else ()
         )
@@ -445,7 +443,9 @@ def create_app(
                 "items": item_choices(),
                 "name": draft_name(key.character)
                 or definitions.characters[key.character].profile.name,
-                "command": COMMANDS.get(key.command, key.command),
+                "command": command_names(definitions.commands).get(
+                    key.command, key.command
+                ),
                 "outcome": OUTCOMES.get(key.outcome, key.outcome),
             },
             status_code=status,
@@ -593,14 +593,14 @@ def create_app(
                     (key, label(key), drafts.get(key) is not None)
                     for key in (
                         TableKey(character_id, command, outcome)
-                        for command, outcome in REQUIRED_TABLES
+                        for command, outcome in required_tables(definitions.commands)
                     )
                 ],
                 "tables": [
                     (key, label(key), table_state(key))
                     for key in (
                         TableKey(character_id, command, outcome)
-                        for command, outcome in GAME_TABLES
+                        for command, outcome in game_tables(definitions.commands)
                     )
                 ]
                 if character_id is not None and registered

@@ -1,0 +1,75 @@
+{
+  "talk": {
+    "name": "会話",
+    "category": "basic",
+    "mood": 40,
+    "affection": 5,
+    "stamina": -5
+  },
+  "kiss": {
+    "name": "キス",
+    "category": "basic",
+    "tiers": [
+      {
+        "min_affection": 80,
+        "difficulty": 20
+      },
+      {
+        "min_affection": 50,
+        "difficulty": 35
+      },
+      {
+        "min_affection": 30,
+        "difficulty": 50
+      }
+    ],
+    "effects": {
+      "M": 0.05
+    },
+    "mood": 10,
+    "affection": 10,
+    "stamina": -10
+  },
+  "perfume": {
+    "name": "香水",
+    "category": "item",
+    "mood": 10,
+    "stamina": -1,
+    "fixed_lines": {
+      "success": [
+        "「いい香りだね」"
+      ]
+    }
+  },
+  "accessory": {
+    "name": "アクセサリー",
+    "category": "item",
+    "mood": 5,
+    "stamina": -1,
+    "fixed_lines": {
+      "success": [
+        "「きらきらしてるね」"
+      ]
+    }
+  },
+  "light": {
+    "name": "照明",
+    "category": "environment",
+    "mood": 5,
+    "fixed_lines": {
+      "success": [
+        "「落ち着く明るさだね」"
+      ]
+    }
+  },
+  "bgm": {
+    "name": "BGM",
+    "category": "environment",
+    "mood": 5,
+    "fixed_lines": {
+      "success": [
+        "「この曲、好きだな」"
+      ]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import json
 import random
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Literal
 
 from . import Character, EndState, Session, write_json
+from .command_data import CommandDefinition, CommandFormatError, parse_commands
 from .dialogue import Dialogue, parse_dialogue
 
 _DAILY_RECOVERY = 20
@@ -102,10 +103,21 @@ class Definitions:
     characters: MappingProxyType[str, CharacterDefinition]
     requests: MappingProxyType[str, Request]
     dialogues: MappingProxyType[str, Dialogue]
+    # コマンドID → 定義。記載順がメニューの並び順
+    commands: Mapping[str, CommandDefinition]
 
 
 def load_definitions(directory: Path) -> Definitions:
-    """キャラクター・依頼・台詞をすべて directory から読み込む。欠けていれば失敗する。"""
+    """キャラクター・依頼・台詞・コマンドをすべて directory から読み込む。
+
+    欠けていれば失敗する。
+    """
+    commands_path = directory / "commands.json"
+    if not commands_path.is_file():
+        raise CommandFormatError(
+            f"コマンドの定義がありません：{commands_path}。"
+            "コンテンツディレクトリの直下に commands.json を置いてください"
+        )
     characters = {
         path.stem: json.loads(path.read_text(encoding="utf8"))
         for path in sorted((directory / "characters").iterdir())
@@ -144,6 +156,7 @@ def load_definitions(directory: Path) -> Definitions:
             }
         ),
         MappingProxyType(dialogues),
+        parse_commands(json.loads(commands_path.read_text(encoding="utf8"))),
     )
 
 
@@ -317,6 +330,7 @@ class Game:
         self.session = Session(
             self.people[key].character,
             dialogue=self.definitions.dialogues[key],
+            command_definitions=self.definitions.commands,
             choose_line=self.choose_line,
             stamina=contract.stamina,
             max_stamina=contract.max_stamina,

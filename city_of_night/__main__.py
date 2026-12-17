@@ -8,9 +8,11 @@ from . import (
     Session,
     start_session,
 )
+from .command_data import CommandFormatError
 from .formatting import by_part as _by_part
 from .formatting import detail_lines, result_lines
 from .formatting import number as _number
+from .game import load_definitions
 
 SAVE_PATH = Path("save.json")
 
@@ -41,8 +43,8 @@ def _show_session(session: Session) -> None:
         print("【操作】終了")
 
 
-def _show_result(before: Character, after: Character) -> None:
-    for line in result_lines(before, after):
+def _show_result(session: Session, after: Character) -> None:
+    for line in result_lines(session.character, after, session.command_definitions):
         print(line)
     print("【操作】再開始  ゲーム終了")
 
@@ -70,7 +72,7 @@ def _run_cli(initial_session: Session, content_dir: Path) -> None:
         try:
             if command == "終了":
                 after = session.finish()
-                _show_result(session.character, after)
+                _show_result(session, after)
                 session = None
                 continue
             response = session.play_turn(command)
@@ -120,6 +122,10 @@ def main(argv: list[str] | None = None) -> None:
             f"コンテンツのディレクトリがありません：{content_dir}。"
             "サンプルで起動するには --content-dir sample_content を指定してください"
         )
+    try:
+        load_definitions(content_dir)
+    except CommandFormatError as error:
+        parser.error(str(error))
     if args.web:
         import uvicorn
 
