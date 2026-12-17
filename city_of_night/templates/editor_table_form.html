@@ -8,6 +8,7 @@
 {# 入力欄でEnterを押したときに送られる既定のボタン。並べ替えなどの最初のボタンが押されないようにする #}
 <button type="submit" class="default-submit" name="op" value="save" tabindex="-1" aria-hidden="true">下書き保存</button>
 {% if saved %}<p class="message" role="status">下書きを保存しました</p>{% endif %}
+{% if deleted %}<p class="message" role="status">この台詞表は削除予定です。ゲームに反映すると台詞ファイルから消えます。取り消すには下書きを破棄してください</p>{% endif %}
 {% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
 {% if latest %}<section class="latest">
 <h2>最新の下書き（第{{ latest.version }}版）</h2>
@@ -79,5 +80,7 @@
 <div class="save-bar">
 <p class="client-error message" role="alert" hidden></p>
 <button type="submit" name="op" value="save">下書き保存</button>
+{% if version %}<button type="submit" name="op" value="discard" data-confirm="この台詞表の下書きを破棄しますか？">下書きを破棄</button>{% endif %}
+{% if registered and not deleted %}<button type="submit" name="op" value="delete" data-confirm="この台詞表を削除しますか？編集中の下書きは失われます。ゲームに反映するまで台詞ファイルは変わりません">削除する</button>{% endif %}
 </div>
 </form>

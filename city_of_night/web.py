@@ -46,6 +46,7 @@ from .editor import (
     TEMPLATE_TABLE,
     VALUE_FILTERS,
     VALUE_LABELS,
+    Applied,
     ApplyRefused,
     BadId,
     CommandKey,
@@ -442,6 +443,7 @@ def create_app(
         original は下書きを書き始めたときの元の台詞表で、今の台詞表と違うときだけ知らせる。
         """
         current = table_or_404(key)
+        draft = drafts.get(key)
         name = (
             "editor_table_form.html"
             if "HX-Request" in request.headers
@@ -453,6 +455,8 @@ def create_app(
             {
                 "key": key,
                 "label": label(key),
+                "registered": find_table(definitions, key) is not None,
+                "deleted": draft is not None and draft.deleted,
                 "table": table,
                 "current": current,
                 "changed": original if original not in (None, current) else None,
@@ -515,6 +519,46 @@ def create_app(
         except ValueError:
             raise HTTPException(400, "入力欄の値を読めません") from None
         op = form.get("op", "save")
+        if op == "discard":
+            try:
+                await run_in_threadpool(drafts.discard, key, version)
+            except StaleDraft as error:
+                latest = error.latest
+                return table_page(
+                    request,
+                    key,
+                    table=table,
+                    version=latest.version if latest else 0,
+                    message="破棄できません：別の端末で先に保存されています。もう一度確認してから破棄してください",
+                    latest=latest,
+                    status=409,
+                )
+            if "HX-Request" not in request.headers:
+                url = f"{root_path}/editor/dialogue/{key.path}"
+                return RedirectResponse(url, status_code=303)
+            return table_page(request, key, table=current, version=0)
+        if op == "delete":
+            if find_table(definitions, key) is None:
+                raise HTTPException(404, "台詞ファイルにない台詞表です")
+            try:
+                draft = await run_in_threadpool(
+                    drafts.save, key, current, version, current, deleted=True
+                )
+            except StaleDraft as error:
+                latest = error.latest
+                return table_page(
+                    request,
+                    key,
+                    table=table,
+                    version=latest.version if latest else 0,
+                    message="削除できません：別の端末で先に保存されています。最新の下書きを確認してください",
+                    latest=latest,
+                    status=409,
+                )
+            if "HX-Request" not in request.headers:
+                url = f"{root_path}/editor/dialogue/{key.path}"
+                return RedirectResponse(url, status_code=303)
+            return table_page(request, key, table=draft.table, version=draft.version)
         if op != "save":
             # プレビューも含め、ゲームの状態と下書きには触れずに入力欄を返す
             return table_page(
@@ -561,11 +605,18 @@ def create_app(
     def character_list(request: Request) -> HTMLResponse:
         found = drafts.character_drafts()
         characters = [
-            (key, definition.profile.name, key in found, True, definition.disabled)
+            (
+                key,
+                definition.profile.name,
+                key in found,
+                True,
+                definition.disabled,
+                key in found and found[key].deleted,
+            )
             for key, definition in definitions.characters.items()
         ]
         characters.extend(
-            (key, draft.character.name or key, True, False, False)
+            (key, draft.character.name or key, True, False, False, False)
             for key, draft in found.items()
             if key not in definitions.characters
         )
@@ -575,8 +626,9 @@ def create_app(
 
     def table_state(key: TableKey) -> str:
         """人物の画面に出す台詞表の状態。下書きがあれば作成済みより優先する。"""
-        if drafts.get(key) is not None:
-            return "下書きあり"
+        draft = drafts.get(key)
+        if draft is not None:
+            return "削除予定" if draft.deleted else "下書きあり"
         if find_table(definitions, key) is not None:
             return "作成済み"
         return "未作成"
@@ -595,12 +647,14 @@ def create_app(
     ) -> HTMLResponse:
         """人物の編集画面。character_id が None なら新しい人物（IDを入力する）。"""
         registered = character_id in definitions.characters
+        draft = drafts.get_character(character_id) if character_id else None
         return templates.TemplateResponse(
             request,
             "editor_character.html",
             {
                 "character_id": character_id,
                 "registered": registered,
+                "deleted": draft is not None and draft.deleted,
                 "new_id": new_id,
                 "text": text,
                 "version": version,
@@ -729,7 +783,45 @@ def create_app(
         form = await read_form(request)
         text = parse_character_form(form)
         version = form_version(form)
-        if form.get("op", "save") != "save":
+        op = form.get("op", "save")
+        if op == "discard":
+            try:
+                await run_in_threadpool(drafts.discard_character, character_id, version)
+            except StaleDraft:
+                latest = drafts.get_character(character_id)
+                return character_page(
+                    request,
+                    character_id,
+                    text=text,
+                    version=latest.version if latest else 0,
+                    message="破棄できません：別の端末で先に保存されています。もう一度確認してから破棄してください",
+                    status=409,
+                )
+            return RedirectResponse(f"{root_path}/editor/characters", status_code=303)
+        if op == "delete":
+            if current is None:
+                raise HTTPException(404, "人物が登録されていません")
+            try:
+                await run_in_threadpool(
+                    drafts.save_character,
+                    character_id,
+                    current,
+                    version,
+                    current,
+                    deleted=True,
+                )
+            except StaleDraft:
+                latest = drafts.get_character(character_id)
+                return character_page(
+                    request,
+                    character_id,
+                    text=text,
+                    version=latest.version if latest else 0,
+                    message="削除できません：別の端末で先に保存されています。もう一度確認してから削除してください",
+                    status=409,
+                )
+            return RedirectResponse(f"{root_path}/editor/characters", status_code=303)
+        if op != "save":
             return character_page(
                 request, character_id, text=text, version=version, preview=True
             )
@@ -763,11 +855,18 @@ def create_app(
     def request_list(request: Request) -> HTMLResponse:
         found = drafts.request_drafts()
         rows = [
-            (key, r.title, key in found, True, r.disabled)
+            (
+                key,
+                r.title,
+                key in found,
+                True,
+                r.disabled,
+                key in found and found[key].deleted,
+            )
             for key, r in definitions.requests.items()
         ]
         rows.extend(
-            (key, draft.request.title or key, True, False, False)
+            (key, draft.request.title or key, True, False, False, False)
             for key, draft in found.items()
             if key not in definitions.requests
         )
@@ -836,12 +935,14 @@ def create_app(
         problems: dict[str, list[str]] = {}
         for field, reason in draft_request_problems(request_id or new_id, text):
             problems.setdefault(field, []).append(reason)
+        draft = drafts.get_request(request_id) if request_id else None
         return templates.TemplateResponse(
             request,
             "editor_request.html",
             {
                 "request_id": request_id,
                 "registered": request_id in definitions.requests,
+                "deleted": draft is not None and draft.deleted,
                 "new_id": new_id,
                 "text": text,
                 "version": version,
@@ -952,6 +1053,43 @@ def create_app(
         text = read_request_form(form)
         version = form_version(form)
         op = form.get("op", "save")
+        if op == "discard":
+            try:
+                await run_in_threadpool(drafts.discard_request, request_id, version)
+            except StaleDraft:
+                latest = drafts.get_request(request_id)
+                return request_page(
+                    request,
+                    request_id,
+                    text=text,
+                    version=latest.version if latest else 0,
+                    message="破棄できません：別の端末で先に保存されています。もう一度確認してから破棄してください",
+                    status=409,
+                )
+            return RedirectResponse(f"{root_path}/editor/requests", status_code=303)
+        if op == "delete":
+            if current is None:
+                raise HTTPException(404, "依頼が登録されていません")
+            try:
+                await run_in_threadpool(
+                    drafts.save_request,
+                    request_id,
+                    current,
+                    version,
+                    current,
+                    deleted=True,
+                )
+            except StaleDraft:
+                latest = drafts.get_request(request_id)
+                return request_page(
+                    request,
+                    request_id,
+                    text=text,
+                    version=latest.version if latest else 0,
+                    message="削除できません：別の端末で先に保存されています。もう一度確認してから削除してください",
+                    status=409,
+                )
+            return RedirectResponse(f"{root_path}/editor/requests", status_code=303)
         if op != "save":
             return request_page(
                 request,
@@ -990,11 +1128,18 @@ def create_app(
     def command_list(request: Request) -> HTMLResponse:
         found = drafts.command_drafts()
         rows = [
-            (key, c.name, key in found, True, c.disabled)
+            (
+                key,
+                c.name,
+                key in found,
+                True,
+                c.disabled,
+                key in found and found[key].deleted,
+            )
             for key, c in definitions.commands.items()
         ]
         rows.extend(
-            (key, draft.command.name or key, True, False, False)
+            (key, draft.command.name or key, True, False, False, False)
             for key, draft in found.items()
             if key not in definitions.commands
         )
@@ -1031,12 +1176,14 @@ def create_app(
         problems: dict[str, list[str]] = {}
         for field, reason in draft_command_problems(command_id or new_id, text):
             problems.setdefault(field, []).append(reason)
+        draft = drafts.get_command(command_id) if command_id else None
         return templates.TemplateResponse(
             request,
             "editor_command.html",
             {
                 "command_id": command_id,
                 "registered": command_id in definitions.commands,
+                "deleted": draft is not None and draft.deleted,
                 "new_id": new_id,
                 "text": text,
                 "version": version,
@@ -1157,6 +1304,43 @@ def create_app(
             text = replace(text, category=current.category)
         version = form_version(form)
         op = form.get("op", "save")
+        if op == "discard":
+            try:
+                await run_in_threadpool(drafts.discard_command, command_id, version)
+            except StaleDraft:
+                latest = drafts.get_command(command_id)
+                return command_page(
+                    request,
+                    command_id,
+                    text=text,
+                    version=latest.version if latest else 0,
+                    message="破棄できません：別の端末で先に保存されています。もう一度確認してから破棄してください",
+                    status=409,
+                )
+            return RedirectResponse(f"{root_path}/editor/commands", status_code=303)
+        if op == "delete":
+            if current is None:
+                raise HTTPException(404, "コマンドが登録されていません")
+            try:
+                await run_in_threadpool(
+                    drafts.save_command,
+                    command_id,
+                    current,
+                    version,
+                    current,
+                    deleted=True,
+                )
+            except StaleDraft:
+                latest = drafts.get_command(command_id)
+                return command_page(
+                    request,
+                    command_id,
+                    text=text,
+                    version=latest.version if latest else 0,
+                    message="削除できません：別の端末で先に保存されています。もう一度確認してから削除してください",
+                    status=409,
+                )
+            return RedirectResponse(f"{root_path}/editor/commands", status_code=303)
         if op != "save":
             return command_page(
                 request,
@@ -1216,8 +1400,22 @@ def create_app(
         name = draft.command.name.strip() if draft else ""
         return f"コマンド：{name or command_id}"
 
-    def applied_label(key: TableKey | str | RequestKey | CommandKey) -> str | None:
-        """反映済みの人物・台詞表・依頼・コマンドの表示。今の定義にないものは None。"""
+    def applied_label(applied: Applied) -> str | None:
+        """反映済みの人物・台詞表・依頼・コマンドの表示。今の定義にないものは None。
+
+        削除したものは削除前の名前に「（削除）」を付ける。
+        """
+        key = applied.key
+        if applied.deleted:
+            if isinstance(key, CommandKey):
+                return f"コマンド：{applied.name or key.id}（削除）"
+            if isinstance(key, RequestKey):
+                return f"依頼：{applied.name or key.id}（削除）"
+            if isinstance(key, str):
+                return f"人物：{applied.name or key}（削除）"
+            if key.character not in definitions.characters:
+                return None
+            return f"{label(key)}（削除）"
         if isinstance(key, CommandKey):
             return command_label(key.id) if key.id in definitions.commands else None
         if isinstance(key, RequestKey):
@@ -1240,7 +1438,7 @@ def create_app(
         published = [
             (text, a.applied_at)
             for a in drafts.applied()
-            if (text := applied_label(a.key)) is not None
+            if (text := applied_label(a)) is not None
         ]
         return templates.TemplateResponse(
             request,
@@ -1251,14 +1449,24 @@ def create_app(
                         key,
                         character_label(key)
                         + ("" if key in definitions.characters else "（新しい人物）")
-                        + ("（無効）" if draft.character.disabled else ""),
+                        + ("（削除）" if draft.deleted else "")
+                        + (
+                            "（無効）"
+                            if draft.character.disabled and not draft.deleted
+                            else ""
+                        ),
                         draft,
-                        character_problems(draft.character),
+                        [] if draft.deleted else character_problems(draft.character),
                     )
                     for key, draft in people.items()
                 ],
                 "drafts": [
-                    (key, label(key), draft, table_problems(draft.table))
+                    (
+                        key,
+                        label(key) + ("（削除）" if draft.deleted else ""),
+                        draft,
+                        [] if draft.deleted else table_problems(draft.table),
+                    )
                     for key, draft in found.items()
                 ],
                 "requests": [
@@ -1266,9 +1474,16 @@ def create_app(
                         key,
                         request_label(key)
                         + ("" if key in definitions.requests else "（新しい依頼）")
-                        + ("（無効）" if draft.request.disabled else ""),
+                        + ("（削除）" if draft.deleted else "")
+                        + (
+                            "（無効）"
+                            if draft.request.disabled and not draft.deleted
+                            else ""
+                        ),
                         draft,
-                        [
+                        []
+                        if draft.deleted
+                        else [
                             problem_text(field, reason)
                             for field, reason in draft_request_problems(
                                 key, draft.request
@@ -1282,9 +1497,16 @@ def create_app(
                         key,
                         command_label(key)
                         + ("" if key in definitions.commands else "（新しいコマンド）")
-                        + ("（無効）" if draft.command.disabled else ""),
+                        + ("（削除）" if draft.deleted else "")
+                        + (
+                            "（無効）"
+                            if draft.command.disabled and not draft.deleted
+                            else ""
+                        ),
                         draft,
-                        [
+                        []
+                        if draft.deleted
+                        else [
                             reason
                             for _, reason in draft_command_problems(key, draft.command)
                         ],
@@ -1426,7 +1648,7 @@ def create_app(
         labels = [
             text
             for a in reversed(drafts.applied())
-            if (text := applied_label(a.key)) is not None
+            if (text := applied_label(a)) is not None
         ]
         message = "Webエディターから公開：" + "、".join(labels)
 

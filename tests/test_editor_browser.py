@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import (
     Browser,
+    Dialog,
     Page,
     Playwright,
     Route,
@@ -451,6 +452,62 @@ def test_スマホで新しいコマンドを書いて保存し反映すると�
             _start_session(page, url, True)
             expect(_command(page, 3)).to_contain_text("ハグ")
             _assert_fits(page, size["width"])
+            assert problems == []
+        finally:
+            context.close()
+
+
+@pytest.mark.parametrize("viewport", PHONES)
+def test_スマホで依頼の削除を確認で取り消すと何も送らず承認すると削除予定になり反映で消える(
+    browser: Browser, tmp_path: Path, viewport
+):
+    size = VIEWPORTS[viewport]
+    content = Path(shutil.copytree(SAMPLE, tmp_path / "content"))
+    with _serve(tmp_path, "--content-dir", str(content)) as url:
+        context = _new_context(browser, viewport)
+        page = context.new_page()
+        problems = _watch(page)
+        posts: list[str] = []
+        page.on(
+            "request",
+            lambda r: posts.append(r.url) if r.method == "POST" else None,
+        )
+        try:
+            page.goto(f"{url}/editor/requests/akari3")
+            dialogs: list[str] = []
+
+            def dismiss(dialog: Dialog) -> None:
+                dialogs.append(dialog.message)
+                dialog.dismiss()
+
+            page.once("dialog", dismiss)
+            _press(page.get_by_role("button", name="削除する"), True)
+            expect(page.get_by_role("button", name="削除する")).to_be_visible()
+            assert dialogs == [
+                (
+                    "この依頼を削除しますか？編集中の下書きは失われます。"
+                    "ゲームに反映するまでコンテンツは変わりません"
+                )
+            ]
+            assert posts == []
+
+            page.once("dialog", lambda dialog: dialog.accept())
+            _press(page.get_by_role("button", name="削除する"), True)
+            expect(
+                page.get_by_role("link", name="朗読会の本番（akari3）")
+            ).to_contain_text("削除予定")
+            _assert_fits(page, size["width"])
+
+            page.goto(f"{url}/editor/apply")
+            _press(
+                page.get_by_role("checkbox", name="依頼：朗読会の本番（削除）"), True
+            )
+            _press(page.get_by_role("button", name="選んだ下書きを反映"), True)
+            expect(page.get_by_role("status")).to_contain_text("反映しました")
+            applied = page.get_by_role("region", name="反映済み（未公開）")
+            expect(applied).to_contain_text("依頼：朗読会の本番（削除）")
+            requests = json.loads((content / "requests.json").read_text("utf-8"))
+            assert "akari3" not in requests
             assert problems == []
         finally:
             context.close()
