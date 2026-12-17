@@ -584,3 +584,27 @@ def test_装着と環境のコマンドの画面には段階の判定と失敗�
         response = client.post(f"/editor/commands/{key}", data=form | {"op": "save"})
         assert response.status_code == 200
     assert "段階を追加" in client.get("/editor/commands/kiss").text
+
+
+def test_新しいコマンドの画面を開くとID欄にコマンドだけを数えた次の連番が入っている(
+    tmp_path: Path,
+):
+    client = _client(tmp_path, _copy(tmp_path))
+    assert _form(client.get("/editor/commands/new").text, FORM)["id"] == "command_1"
+
+    _new(client, id="command_2")
+    character = _form(client.get("/editor/characters/new").text, "character-editor")
+
+    assert _form(client.get("/editor/commands/new").text, FORM)["id"] == "command_3"
+    assert character["id"] == "character_1"
+
+
+def test_新しいコマンドの段階の操作の後もID欄は送信した値のまま(tmp_path: Path):
+    client = _client(tmp_path, _copy(tmp_path))
+    form = _form(client.get("/editor/commands/new").text, FORM) | HUG
+
+    response = client.post(
+        "/editor/commands/new", data=form | {"judgement": "tiers", "op": "add-tier"}
+    )
+
+    assert _form(response.text, FORM)["id"] == "hug"

@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -627,6 +628,16 @@ class CommandDraft:
     command: CommandText
     version: int
     original: CommandText | None
+
+
+def next_id(prefix: str, ids: Iterable[str]) -> str:
+    """新規作成画面のID欄にあらかじめ入れる、種類ごとの次の連番。
+
+    ids のうち「接頭辞_番号」（ゼロ埋めなし）に合うものの最大値＋1。なければ1。
+    """
+    pattern = re.compile(rf"{re.escape(prefix)}_([1-9][0-9]*)")
+    numbers = [int(m[1]) for m in map(pattern.fullmatch, ids) if m]
+    return f"{prefix}_{max(numbers, default=0) + 1}"
 
 
 class BadId(ValueError):

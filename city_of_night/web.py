@@ -64,6 +64,7 @@ from .editor import (
     find_lines,
     find_table,
     item_choices,
+    next_id,
     parse_table_form,
     preview_of,
     problem_text,
@@ -642,7 +643,12 @@ def create_app(
 
     @app.get("/editor/characters/new", response_class=HTMLResponse)
     def new_character(request: Request) -> HTMLResponse:
-        return character_page(request, None, text=CharacterText(), version=0)
+        new_id = next_id(
+            "character", {*definitions.characters, *drafts.character_drafts()}
+        )
+        return character_page(
+            request, None, text=CharacterText(), version=0, new_id=new_id
+        )
 
     @app.post("/editor/characters/new", response_model=None)
     async def post_new_character(request: Request) -> Response:
@@ -857,7 +863,8 @@ def create_app(
 
     @app.get("/editor/requests/new", response_class=HTMLResponse)
     def new_request(request: Request) -> HTMLResponse:
-        return request_page(request, None, text=RequestText(), version=0)
+        new_id = next_id("request", {*definitions.requests, *drafts.request_drafts()})
+        return request_page(request, None, text=RequestText(), version=0, new_id=new_id)
 
     @app.post("/editor/requests/new", response_model=None)
     async def post_new_request(request: Request) -> Response:
@@ -1057,7 +1064,8 @@ def create_app(
 
     @app.get("/editor/commands/new", response_class=HTMLResponse)
     def new_command(request: Request) -> HTMLResponse:
-        return command_page(request, None, text=CommandText(), version=0)
+        new_id = next_id("command", {*definitions.commands, *drafts.command_drafts()})
+        return command_page(request, None, text=CommandText(), version=0, new_id=new_id)
 
     @app.post("/editor/commands/new", response_model=None)
     async def post_new_command(request: Request) -> Response:

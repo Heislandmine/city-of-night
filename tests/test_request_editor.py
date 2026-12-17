@@ -501,3 +501,27 @@ def test_進行中のゲームにも反映した新しい人物と依頼が加�
     settled = client.post("/settle")
     assert settled.status_code == 200
     assert "150 G" in settled.text
+
+
+def test_新しい依頼の画面を開くとID欄に依頼だけを数えた次の連番が入っている(
+    tmp_path: Path,
+):
+    client = _client(tmp_path, _copy(tmp_path))
+    assert _form(client.get("/editor/requests/new").text, FORM)["id"] == "request_1"
+
+    assert _save_new(client, id="request_2").status_code == 200
+    character = _form(client.get("/editor/characters/new").text, "character-editor")
+
+    assert _form(client.get("/editor/requests/new").text, FORM)["id"] == "request_3"
+    assert character["id"] == "character_1"
+
+
+def test_新しい依頼の目標の操作やプレビューの後もID欄は送信した値のまま(
+    tmp_path: Path,
+):
+    client = _client(tmp_path, _copy(tmp_path))
+    form = _form(client.get("/editor/requests/new").text, FORM) | FIRST
+
+    for op in ("add-goal", "preview"):
+        response = client.post("/editor/requests/new", data=form | {"op": op})
+        assert _form(response.text, FORM)["id"] == "haru1"
