@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from .editor import DraftStore
+from .editor import DELETED_FILE, DraftStore
 
 # コミットがまだないリポジトリでは、空のツリーと比べる
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -113,7 +113,8 @@ def unpublished_changes(content_dir: Path, drafts: DraftStore) -> Changes:
             for line in difflib.unified_diff(_text(old), _text(new), lineterm="")
         )[2:]
         files.append(FileChange(path, _STATUS.get(status[0], "変更"), lines))
-        if new is None or recorded.get(path) != sha256(new).hexdigest():
+        expected = DELETED_FILE if new is None else sha256(new).hexdigest()
+        if recorded.get(path) != expected:
             problems.append(f"{path}：ゲームへの反映以外の変更があります")
         digest.update(path.encode() + b"\0")
         digest.update(sha256(new).digest() if new is not None else b"deleted")

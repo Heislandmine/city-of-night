@@ -29,6 +29,7 @@ from .command_data import (
     command_names,
     game_tables,
     parse_commands,
+    table_command_ids,
 )
 from .command_editor import (
     CommandText,
@@ -574,11 +575,15 @@ def item_choices() -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Draft:
-    """書きかけの台詞表。version は保存のたびに1ずつ増え、original は作成時の元の台詞表。"""
+    """書きかけの台詞表。version は保存のたびに1ずつ増え、original は作成時の元の台詞表。
+
+    deleted なら台詞ファイルにある台詞表を消す削除の下書きで、table は削除時の内容。
+    """
 
     table: TableText
     version: int
     original: TableText
+    deleted: bool = False
 
 
 @dataclass(frozen=True)
@@ -602,11 +607,14 @@ type AppliedKey = TableKey | str | RequestKey | CommandKey
 class Applied:
     """反映済みで未公開の台詞表、人物（ID）、依頼、またはコマンド。
 
-    applied_at は最後に反映した日時（ISO 8601）。
+    applied_at は最後に反映した日時（ISO 8601）。deleted なら最後の反映で削除しており、
+    name は削除前の名前（台詞表は空）。
     """
 
     key: AppliedKey
     applied_at: str
+    deleted: bool = False
+    name: str = ""
 
 
 def _record_file(record: Mapping[str, Any]) -> str:
@@ -622,29 +630,41 @@ def _record_file(record: Mapping[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class CharacterDraft:
-    """書きかけの人物。original は作成時の元の人物で、新しい人物なら None。"""
+    """書きかけの人物。original は作成時の元の人物で、新しい人物なら None。
+
+    deleted なら登録済みの人物を消す削除の下書きで、character は削除時の内容。
+    """
 
     character: CharacterText
     version: int
     original: CharacterText | None
+    deleted: bool = False
 
 
 @dataclass(frozen=True)
 class RequestDraft:
-    """書きかけの依頼。original は作成時の元の依頼で、新しい依頼なら None。"""
+    """書きかけの依頼。original は作成時の元の依頼で、新しい依頼なら None。
+
+    deleted なら登録済みの依頼を消す削除の下書きで、request は削除時の内容。
+    """
 
     request: RequestText
     version: int
     original: RequestText | None
+    deleted: bool = False
 
 
 @dataclass(frozen=True)
 class CommandDraft:
-    """書きかけのコマンド。original は作成時の元のコマンドで、新しいコマンドなら None。"""
+    """書きかけのコマンド。original は作成時の元のコマンドで、新しいコマンドなら None。
+
+    deleted なら登録済みのコマンドを消す削除の下書きで、command は削除時の内容。
+    """
 
     command: CommandText
     version: int
     original: CommandText | None
+    deleted: bool = False
 
 
 def next_id(prefix: str, ids: Iterable[str]) -> str:
@@ -667,6 +687,10 @@ class StaleDraft(Exception):
     def __init__(self, latest: Draft | None) -> None:
         super().__init__("別の端末で先に保存されています")
         self.latest = latest
+
+
+# 反映で消したファイルを、反映で書いたファイルの記録に残すときの印
+DELETED_FILE = "deleted"
 
 
 class DraftStore:
@@ -783,7 +807,9 @@ class DraftStore:
                         "character": character,
                         "applied_at": at,
                         "before": None if old is None else character_json(old),
-                        "after": character_json(draft.character),
+                        "after": None
+                        if draft.deleted
+                        else character_json(draft.character),
                     }
                 )
             for request_id in requests:
@@ -797,7 +823,9 @@ class DraftStore:
                         "before": None
                         if old_request is None
                         else request_json(old_request),
-                        "after": request_json(request_draft.request),
+                        "after": None
+                        if request_draft.deleted
+                        else request_json(request_draft.request),
                     }
                 )
             for command_id in commands:
@@ -811,7 +839,9 @@ class DraftStore:
                         "before": None
                         if old_command is None
                         else command_json(old_command),
-                        "after": command_json(command_draft.command),
+                        "after": None
+                        if command_draft.deleted
+                        else command_json(command_draft.command),
                     }
                 )
             for key in versions:
@@ -821,7 +851,9 @@ class DraftStore:
                         "table": key.path,
                         "applied_at": at,
                         "before": None if old is None else _table_json(old),
-                        "after": rows[key.character][key.path]["table"],
+                        "after": None
+                        if rows[key.character][key.path].get("deleted")
+                        else rows[key.character][key.path]["table"],
                     }
                 )
             self.root.mkdir(parents=True, exist_ok=True)
@@ -839,6 +871,9 @@ class DraftStore:
                 draft = people[character]
                 if draft is not None and draft.version == version:
                     (self._characters / f"{character}.json").unlink()
+                if draft is not None and draft.deleted:
+                    # 消した人物の台詞表の下書きは書き込み先がなくなるため捨てる
+                    self._path(character).unlink(missing_ok=True)
             for request_id, version in requests.items():
                 request_draft = found[request_id]
                 if request_draft is not None and request_draft.version == version:
@@ -847,6 +882,18 @@ class DraftStore:
                 command_draft = found_commands[command_id]
                 if command_draft is not None and command_draft.version == version:
                     (self._commands / f"{command_id}.json").unlink()
+            # 消したコマンドの台詞表の下書きは書き込み先がなくなるため捨てる
+            dropped = {
+                table
+                for command_id, draft in found_commands.items()
+                if draft is not None and draft.deleted
+                for table in table_command_ids(command_id, draft.command.category)
+            }
+            for path in sorted(self.directory.glob("*.json")) if dropped else ():
+                rows = json.loads(path.read_text(encoding="utf-8"))
+                kept = {k: v for k, v in rows.items() if k.split("/")[1] not in dropped}
+                if kept != rows:
+                    write_json(path, kept)
 
     @property
     def _files_path(self) -> Path:
@@ -855,13 +902,19 @@ class DraftStore:
     def record_files(self, content_dir: Path, paths: Iterable[Path]) -> None:
         """反映で書いたコンテンツのファイルの今の内容の SHA-256 を、相対パスごとに記録する。
 
+        反映で消したファイルは DELETED_FILE と記録する。
+
         公開前の確認で、反映以外で変わったファイルを見分けるのに使う。
         """
         with self._lock:
             files = self.applied_files()
             for path in paths:
                 key = path.relative_to(content_dir).as_posix()
-                files[key] = sha256(path.read_bytes()).hexdigest()
+                files[key] = (
+                    sha256(path.read_bytes()).hexdigest()
+                    if path.exists()
+                    else DELETED_FILE
+                )
             self.root.mkdir(parents=True, exist_ok=True)
             write_json(self._files_path, files)
 
@@ -922,6 +975,7 @@ class DraftStore:
     def applied(self) -> list[Applied]:
         """反映済み（未公開）の人物・台詞表・依頼・コマンドを、最後に反映した日時の新しい順に返す。"""
         latest: dict[AppliedKey, str] = {}
+        removed: dict[AppliedKey, str | None] = {}
         for record in self._read_applied():
             key: AppliedKey
             if "table" in record:
@@ -933,8 +987,16 @@ class DraftStore:
             else:
                 key = record["character"]
             latest[key] = record["applied_at"]
+            before = record.get("before")
+            if record.get("after") is None and before is not None:
+                removed[key] = before.get("name") or before.get("title") or ""
+            else:
+                removed.pop(key, None)
         return sorted(
-            (Applied(key, at) for key, at in latest.items()),
+            (
+                Applied(key, at, key in removed, removed.get(key) or "")
+                for key, at in latest.items()
+            ),
             key=lambda applied: applied.applied_at,
             reverse=True,
         )
@@ -964,11 +1026,13 @@ class DraftStore:
         original: CharacterText | None,
         *,
         taken: set[str] | None = None,
+        deleted: bool = False,
     ) -> CharacterDraft:
         """開いた時点の版 version が最新なら人物の下書きを保存する。
 
         新しい人物では taken に登録済みのIDを渡し、IDの形式と、登録済み・下書きの
         IDとの重複を確かめる（使えなければ BadId）。古い版なら StaleDraft を送出する。
+        deleted なら削除の下書きとして保存する。
         """
         with self._lock:
             if taken is not None:
@@ -979,7 +1043,7 @@ class DraftStore:
             if version != (current.version if current else 0):
                 raise StaleDraft(None)
             draft = CharacterDraft(
-                text, version + 1, current.original if current else original
+                text, version + 1, current.original if current else original, deleted
             )
             self._characters.mkdir(parents=True, exist_ok=True)
             write_json(
@@ -990,7 +1054,8 @@ class DraftStore:
                     "original": None
                     if draft.original is None
                     else character_json(draft.original),
-                },
+                }
+                | ({"deleted": True} if deleted else {}),
             )
             return draft
 
@@ -1019,11 +1084,13 @@ class DraftStore:
         original: RequestText | None,
         *,
         taken: set[str] | None = None,
+        deleted: bool = False,
     ) -> RequestDraft:
         """開いた時点の版 version が最新なら依頼の下書きを保存する。
 
         新しい依頼では taken に登録済みのIDを渡し、IDの形式と、登録済み・下書きの
         IDとの重複を確かめる（使えなければ BadId）。古い版なら StaleDraft を送出する。
+        deleted なら削除の下書きとして保存する。
         """
         with self._lock:
             if taken is not None:
@@ -1034,7 +1101,7 @@ class DraftStore:
             if version != (current.version if current else 0):
                 raise StaleDraft(None)
             draft = RequestDraft(
-                text, version + 1, current.original if current else original
+                text, version + 1, current.original if current else original, deleted
             )
             self._requests.mkdir(parents=True, exist_ok=True)
             write_json(
@@ -1045,9 +1112,48 @@ class DraftStore:
                     "original": None
                     if draft.original is None
                     else request_json(draft.original),
-                },
+                }
+                | ({"deleted": True} if deleted else {}),
             )
             return draft
+
+    def _discard(
+        self,
+        path: Path,
+        current: RequestDraft | CharacterDraft | CommandDraft | None,
+        version: int,
+    ) -> None:
+        """開いた時点の版 version が最新なら下書きのファイルを消す。古ければ StaleDraft。
+
+        呼び出し側でロックを取り、current にはロックの中で読んだ下書きを渡す。
+        """
+        if version != (current.version if current else 0):
+            raise StaleDraft(None)
+        path.unlink(missing_ok=True)
+
+    def discard_character(self, character: str, version: int) -> None:
+        with self._lock:
+            self._discard(
+                self._characters / f"{character}.json",
+                self.get_character(character),
+                version,
+            )
+
+    def discard_request(self, request_id: str, version: int) -> None:
+        with self._lock:
+            self._discard(
+                self._requests / f"{request_id}.json",
+                self.get_request(request_id),
+                version,
+            )
+
+    def discard_command(self, command_id: str, version: int) -> None:
+        with self._lock:
+            self._discard(
+                self._commands / f"{command_id}.json",
+                self.get_command(command_id),
+                version,
+            )
 
     def get_command(self, command_id: str) -> CommandDraft | None:
         if not ID_PATTERN.fullmatch(command_id):
@@ -1074,12 +1180,13 @@ class DraftStore:
         original: CommandText | None,
         *,
         taken: set[str] | None = None,
+        deleted: bool = False,
     ) -> CommandDraft:
         """開いた時点の版 version が最新ならコマンドの下書きを保存する。
 
         新しいコマンドでは taken に登録済みのIDと切り替えのコマンドIDを渡し、IDの形式と、
         それらや下書きのIDとの重複を確かめる（使えなければ BadId）。古い版なら
-        StaleDraft を送出する。
+        StaleDraft を送出する。deleted なら削除の下書きとして保存する。
         """
         with self._lock:
             if taken is not None:
@@ -1090,7 +1197,7 @@ class DraftStore:
             if version != (current.version if current else 0):
                 raise StaleDraft(None)
             draft = CommandDraft(
-                text, version + 1, current.original if current else original
+                text, version + 1, current.original if current else original, deleted
             )
             self._commands.mkdir(parents=True, exist_ok=True)
             write_json(
@@ -1101,17 +1208,15 @@ class DraftStore:
                     "original": None
                     if draft.original is None
                     else command_json(draft.original),
-                },
+                }
+                | ({"deleted": True} if deleted else {}),
             )
             return draft
 
-    def save(
-        self, key: TableKey, table: TableText, version: int, original: TableText
-    ) -> Draft:
-        """開いた時点の版 version が最新なら保存する。古ければ StaleDraft を送出する。
+    def discard(self, key: TableKey, version: int) -> None:
+        """開いた時点の版 version が最新なら台詞表の下書きを消す。古ければ StaleDraft。
 
-        original は初回の保存で記録する元の台詞表。書き込みに失敗した場合は OSError を
-        送出し、元の下書きを残す。
+        候補ごとの旧形式の下書きも消す。人物の下書きが空になればファイルごと消す。
         """
         with self._lock:
             rows = self._read(key.character)
@@ -1119,7 +1224,40 @@ class DraftStore:
             current = _draft(row) if row is not None else None
             if version != (current.version if current else 0):
                 raise StaleDraft(current)
-            draft = Draft(table, version + 1, current.original if current else original)
+            prefix = key.path + "/"
+            rest = {
+                path: row
+                for path, row in rows.items()
+                if path != key.path and not path.startswith(prefix)
+            }
+            if rest:
+                write_json(self._path(key.character), rest)
+            else:
+                self._path(key.character).unlink(missing_ok=True)
+
+    def save(
+        self,
+        key: TableKey,
+        table: TableText,
+        version: int,
+        original: TableText,
+        *,
+        deleted: bool = False,
+    ) -> Draft:
+        """開いた時点の版 version が最新なら保存する。古ければ StaleDraft を送出する。
+
+        original は初回の保存で記録する元の台詞表。deleted なら削除の下書きとして保存する。
+        書き込みに失敗した場合は OSError を送出し、元の下書きを残す。
+        """
+        with self._lock:
+            rows = self._read(key.character)
+            row = rows.get(key.path)
+            current = _draft(row) if row is not None else None
+            if version != (current.version if current else 0):
+                raise StaleDraft(current)
+            draft = Draft(
+                table, version + 1, current.original if current else original, deleted
+            )
             prefix = key.path + "/"
             rows = {
                 path: row for path, row in rows.items() if not path.startswith(prefix)
@@ -1128,7 +1266,7 @@ class DraftStore:
                 "table": _table_json(draft.table),
                 "version": draft.version,
                 "original": _table_json(draft.original),
-            }
+            } | ({"deleted": True} if deleted else {})
             self.directory.mkdir(parents=True, exist_ok=True)
             write_json(self._path(key.character), rows)
             return draft
@@ -1240,6 +1378,19 @@ def apply_drafts(
     characters = characters or {}
     people = drafts.character_drafts()
     new = {c for c in characters if c not in definitions.characters}
+    deleted = {
+        c
+        for c in characters
+        if c in definitions.characters and c in people and people[c].deleted
+    }
+    command_found = drafts.command_drafts()
+    # 消すコマンドの台詞表のキー（切り替えのコマンドIDを含む）
+    dropped = {
+        table
+        for c in commands or {}
+        if c in definitions.commands and c in command_found and command_found[c].deleted
+        for table in table_command_ids(c, definitions.commands[c].category)
+    }
 
     def name(character: str) -> str | None:
         draft = people.get(character)
@@ -1280,10 +1431,21 @@ def apply_drafts(
                 people.get(character), version, current
             )
         )
-        if character in people:
+        if character in deleted:
+            dialogue_path = _dialogue_path(content_dir, character)
+            if dialogue_path.exists():
+                files[dialogue_path] = dialogue_path.read_bytes()
+            data[path] = data[dialogue_path] = None
+        elif character in people:
             data[path] = content_character(people[character].character, current)
     for key, version in selected.items():
         label = table_label(definitions, key, name(key.character))
+        if key.character in deleted:
+            reasons.append(f"{label}：人物を削除するため反映できません")
+            continue
+        if key.command in dropped:
+            reasons.append(f"{label}：コマンドを削除するため反映できません")
+            continue
         if key.character not in definitions.characters:
             if key.character not in characters:
                 reasons.append(
@@ -1305,7 +1467,12 @@ def apply_drafts(
             f"{label}：{reason}"
             for reason in _apply_problems(found.get(key), version, current)
         )
-        if key in found:
+        if key in found and found[key].deleted:
+            outcomes = dialogue.get(key.command, {})
+            outcomes.pop(key.outcome, None)
+            if not outcomes:
+                dialogue.pop(key.command, None)
+        elif key in found:
             dialogue.setdefault(key.command, {})[key.outcome] = content_table(
                 found[key].table
             )
@@ -1317,6 +1484,29 @@ def apply_drafts(
     reasons.extend(
         _command_reasons(content_dir, definitions, drafts, commands or {}, files, data)
     )
+    for path in sorted((content_dir / "dialogue").glob("*.json")):
+        if not dropped or (path in data and data[path] is None):
+            continue
+        dialogue = data[path] if path in data else json.loads(path.read_bytes())
+        if dropped.isdisjoint(dialogue):
+            continue
+        if path not in files:
+            files[path] = path.read_bytes()
+        data[path] = {k: v for k, v in dialogue.items() if k not in dropped}
+    if deleted:
+        requests_path = content_dir / "requests.json"
+        after = (
+            data[requests_path]
+            if requests_path in data
+            else json.loads(requests_path.read_bytes())
+        )
+        reasons.extend(
+            f"人物：{_registered_name(definitions, row['character_id'])}："
+            f"依頼「{row.get('title') or request_id}」の対象人物です。"
+            "その依頼も削除するか、対象人物を変えてください"
+            for request_id, row in after.items()
+            if row.get("character_id") in deleted
+        )
     if reasons:
         raise ApplyRefused(*reasons)
     written: list[Path] = []
@@ -1324,7 +1514,10 @@ def apply_drafts(
         # 新しい人物は台詞ファイルを先に置き、人物だけが読み込まれる状態を作らない
         for path in sorted(data, key=lambda p: p.parent.name != "dialogue"):
             written.append(path)
-            write_content_json(path, data[path])
+            if data[path] is None:
+                path.unlink()
+            else:
+                write_content_json(path, data[path])
         return load_definitions(content_dir), tuple(written)
     except BaseException:
         # 書き込んだファイルを元に戻し（新しく作ったファイルは消し）、元の定義で遊べる状態を保つ
@@ -1385,6 +1578,9 @@ def _request_reasons(
                 f"{label}：元の依頼が変わっています。下書きを開いて確認してください"
             )
             continue
+        if draft.deleted:
+            del result[request_id]
+            continue
         text = draft.request
         others = {k: v for k, v in graph.items() if k != request_id}
         for field, reason in request_problems(request_id, text, characters, others):
@@ -1392,8 +1588,24 @@ def _request_reasons(
                 reason = f"対象人物 {text.character} が登録されていません。人物も選んでください"
             reasons.append(f"{label}：{problem_text(field, reason)}")
         result[request_id] = content_request(text, current.get(request_id))
+    reasons.extend(_deleted_request_reasons(current, result))
     data[path] = result
     return reasons
+
+
+def _deleted_request_reasons(
+    current: Mapping[str, Any], result: Mapping[str, Any]
+) -> Iterator[str]:
+    """消す依頼が、反映後に残る依頼の前提依頼になっていれば理由を返す。"""
+    deleted = set(current) - set(result)
+    for request_id, row in result.items():
+        prerequisite = row.get("prerequisite")
+        if prerequisite in deleted:
+            yield (
+                f"依頼：{current[prerequisite].get('title') or prerequisite}："
+                f"依頼「{row.get('title') or request_id}」の前提依頼です。"
+                "その依頼も削除するか、前提依頼を変えてください"
+            )
 
 
 def _command_reasons(
@@ -1437,6 +1649,9 @@ def _command_reasons(
             reasons.append(
                 f"{label}：元のコマンドが変わっています。下書きを開いて確認してください"
             )
+            continue
+        if draft.deleted:
+            del result[command_id]
             continue
         problems = command_problems(draft.command, set())
         reasons.extend(f"{label}：{reason}" for _, reason in problems)
@@ -1558,7 +1773,7 @@ def _character_apply_problems(
         return ["開いた後に下書きが保存されています。もう一度確認してください"]
     if draft.original != _file_character(current):
         return ["元の人物が変わっています。下書きを開いて確認してください"]
-    return character_problems(draft.character)
+    return [] if draft.deleted else character_problems(draft.character)
 
 
 def _file_character(data: object) -> CharacterText | None:
@@ -1604,6 +1819,8 @@ def _apply_problems(draft: Draft | None, version: int, current: object) -> list[
         return ["開いた後に下書きが保存されています。もう一度確認してください"]
     if current is not None and _file_table(current) != draft.original:
         return ["元の台詞が変わっています。下書きを開いて確認してください"]
+    if draft.deleted:
+        return [] if current is not None else ["台詞ファイルに台詞表がありません"]
     return table_problems(draft.table)
 
 
@@ -1633,6 +1850,7 @@ def _draft(row: dict[str, Any]) -> Draft:
         _table_from_json(row["table"]),
         row["version"],
         _table_from_json(row["original"]),
+        row.get("deleted", False),
     )
 
 
@@ -1642,6 +1860,7 @@ def _character_draft(row: dict[str, Any]) -> CharacterDraft:
         character_from_json(row["character"]),
         row["version"],
         None if original is None else character_from_json(original),
+        row.get("deleted", False),
     )
 
 
@@ -1651,6 +1870,7 @@ def _request_draft(row: dict[str, Any]) -> RequestDraft:
         request_from_json(row["request"]),
         row["version"],
         None if original is None else request_from_json(original),
+        row.get("deleted", False),
     )
 
 
@@ -1660,4 +1880,5 @@ def _command_draft(row: dict[str, Any]) -> CommandDraft:
         command_from_json(row["command"]),
         row["version"],
         None if original is None else command_from_json(original),
+        row.get("deleted", False),
     )

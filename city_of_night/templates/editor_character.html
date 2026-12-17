@@ -9,6 +9,7 @@
 <button type="submit" class="default-submit" name="op" value="save" tabindex="-1" aria-hidden="true">下書き保存</button>
 {% if saved %}<p class="message" role="status">下書きを保存しました</p>{% endif %}
 {% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
+{% if deleted %}<p class="message" role="status">この人物は削除予定です。ゲームに反映すると台詞ファイルとともに消えます。取り消すには下書きを破棄してください</p>{% endif %}
 {% if preview %}{# 拠点の依頼一覧で対象者を示す行と同じ見た目で見せる #}
 <section class="preview" aria-label="プレビュー" tabindex="-1">
 <h2>プレビュー</h2>
@@ -44,6 +45,8 @@
 <p><button type="submit" class="op" name="op" value="preview">プレビュー</button></p>
 <div class="save-bar">
 <button type="submit" name="op" value="save">下書き保存</button>
+{% if version %}<button type="submit" name="op" value="discard" data-confirm="この人物の下書きを破棄しますか？">下書きを破棄</button>{% endif %}
+{% if registered and not deleted %}<button type="submit" name="op" value="delete" data-confirm="この人物を削除しますか？編集中の下書きは失われます。ゲームに反映すると台詞ファイルも消えます">削除する</button>{% endif %}
 </div>
 </form>
 {% if templates %}<section class="templates" aria-label="台詞">

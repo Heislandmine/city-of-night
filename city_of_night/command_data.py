@@ -216,6 +216,17 @@ def switch_names(command: CommandDefinition) -> dict[str, str]:
     return {}
 
 
+_SWITCH_PREFIXES = {
+    "item": ("equip_", "remove_"),
+    "environment": ("enable_", "disable_"),
+}
+
+
+def table_command_ids(command_id: str, category: str) -> tuple[str, ...]:
+    """そのコマンドの台詞表に使うコマンドID。装着・環境なら切り替えのコマンドIDを含む。"""
+    return (command_id, *(p + command_id for p in _SWITCH_PREFIXES.get(category, ())))
+
+
 def command_names(commands: Mapping[str, CommandDefinition]) -> dict[str, str]:
     """台詞表に使うコマンドID → 表示名。無効なコマンドも含める。
 
