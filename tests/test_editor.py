@@ -855,3 +855,138 @@ def test_登録済みの人物のまだない装着の台詞表を空のひな�
     assert saved.status_code == 303
     reopened = _form(client.get(path).text)
     assert (reopened["version"], reopened["default-line-1"]) == ("1", "「似合うかな」")
+
+
+def _options(html: str, name: str) -> list[str]:
+    """選択欄 name の選択肢の値を並び順に返す。"""
+    match = re.search(
+        rf'<select[^>]*name="{name}"[^>]*>(.*?)</select>', html, re.DOTALL
+    )
+    assert match is not None, name
+    return re.findall(r'<option value="([^"]*)"', match.group(1))
+
+
+def test_セッション中の値の判定項目を今の項目の後に選べ時点を付けずに表示する(
+    tmp_path: Path,
+):
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+    page = client.get(AKARI_TABLE).text
+
+    options = [value for value in _options(page, "rule-1-cond-1-item") if value]
+    assert options == [
+        "affection",
+        *(f"ability.{part}" for part in "BCVAM"),
+        "mood",
+        "stamina",
+        "lubrication",
+        *(f"pleasure.{part}" for part in "BCVAM"),
+    ]
+
+    form = _form(page)
+    form = _form(_post(client, form, "add-condition:1"))
+    form = _form(_post(client, form, "add-condition:1"))
+    form = _form(_post(client, form, "add-condition:1"))
+    form |= {
+        "rule-1-cond-1-item": "mood",
+        "rule-1-cond-1-min": "60",
+        "rule-1-cond-2-item": "stamina",
+        "rule-1-cond-2-max": "2",
+        "rule-1-cond-3-item": "lubrication",
+        "rule-1-cond-3-min": "0.5",
+        "rule-1-cond-4-item": "pleasure.M",
+        "rule-1-cond-4-min": "0.5",
+    }
+    page = _post(client, form, "save")
+
+    assert "下書きを保存しました" in page
+    assert _problems(page) == []
+    assert _preview(_post(client, form, "preview:1:1"))["条件"] == (
+        "規則1・候補1（ムード60以上、体力2以下、潤滑0.5以上、累積M快感0.5以上）"
+    )
+
+
+def test_セッション中の値の条件も数値でなければ未完成とし範囲外の値は理由にしない(
+    tmp_path: Path,
+):
+    client = TestClient(create_app(tmp_path, SAMPLE, draft_dir=tmp_path / "drafts"))
+    form = _form(client.get(AKARI_TABLE).text)
+    form = _form(_post(client, form, "add-condition:1"))
+    form |= {
+        "rule-1-cond-1-item": "mood",
+        "rule-1-cond-1-min": "百五十",
+        "rule-1-cond-2-item": "lubrication",
+        "rule-1-cond-2-min": "2",
+        "rule-2-cond-1-item": "mood",
+        "rule-2-cond-1-min": "150",
+    }
+
+    page = _post(client, form, "save")
+
+    assert _problems(page) == ["規則1：条件1の以上が数値ではありません"]
+
+
+def _session_values(html: str) -> tuple[bool, list[str]]:
+    """「セッション中の値」の欄が開いているかと、その中の入力欄の名前。"""
+    match = re.search(
+        r"<details([^>]*)>\s*<summary>セッション中の値</summary>(.*?)</details>",
+        html,
+        re.DOTALL,
+    )
+    assert match is not None, "セッション中の値の欄がない"
+    return "open" in match.group(1), re.findall(
+        r'<input[^>]*name="([^"]*)"', match.group(2)
+    )
+
+
+def test_台詞一覧のセッション中の値の欄は最初は閉じ8項目の入力欄をまとめる(
+    tmp_path: Path,
+):
+    page = TestClient(create_app(tmp_path, SAMPLE)).get("/editor/dialogue").text
+
+    assert _session_values(page) == (
+        False,
+        [
+            "mood",
+            "stamina",
+            "lubrication",
+            *(f"pleasure_{part}" for part in "BCVAM"),
+        ],
+    )
+
+
+def _with_mood_rule(tmp_path: Path) -> Path:
+    """アカリの会話の成功を、ムード60以上の規則と通常の台詞だけにした一時コピー。"""
+    directory = tmp_path / "content"
+    shutil.copytree(SAMPLE, directory)
+    path = directory / "dialogue" / "akari.json"
+    dialogue = json.loads(path.read_text(encoding="utf-8"))
+    dialogue["talk"]["success"] = {
+        "rules": [
+            {"conditions": [{"item": "mood", "min": 60}], "lines": ["「高まった」"]}
+        ],
+        "default": ["「通常」"],
+    }
+    path.write_text(json.dumps(dialogue, ensure_ascii=False), encoding="utf-8")
+    return directory
+
+
+@pytest.mark.parametrize(
+    ("mood", "items", "chosen"),
+    [
+        ("60", ["ムード60以上・候補1", "通常の台詞・候補1"], ["ムード60以上・候補1"]),
+        ("59", ["通常の台詞・候補1"], ["通常の台詞・候補1"]),
+    ],
+)
+def test_セッション中の値を入れるとその値でゲームが選ぶ規則に印を付け欄を開いて表示する(
+    tmp_path: Path, mood, items, chosen
+):
+    client = TestClient(create_app(tmp_path, _with_mood_rule(tmp_path)))
+
+    page = _akari_talk(client, mood=mood)
+
+    prefix = "アカリ・会話・成功・"
+    assert _items(page) == [prefix + item for item in items]
+    assert _chosen(page) == [prefix + item for item in chosen]
+    opened, _ = _session_values(page)
+    assert opened
+    assert f'value="{mood}"' in page

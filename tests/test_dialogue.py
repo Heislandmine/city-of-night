@@ -140,7 +140,7 @@ def test_Web版は口上を1度だけ抽選し再表示やログの閲覧で抽�
         pytest.param(
             {
                 "rules": [
-                    {"conditions": [{"item": "mood", "min": 1}], "lines": ["「」"]}
+                    {"conditions": [{"item": "turn", "min": 1}], "lines": ["「」"]}
                 ],
                 "default": ["「通常」"],
             },
@@ -174,3 +174,116 @@ def test_形式の誤った台詞は読み込み時に理由を示して失敗�
     directory = content_with(tmp_path, talk_success)
     with pytest.raises(ValueError, match="talk の success"):
         load_definitions(directory)
+
+
+def _rule(item: str, low: float | None = None, high: float | None = None) -> dict:
+    condition: dict[str, object] = {"item": item}
+    if low is not None:
+        condition["min"] = low
+    if high is not None:
+        condition["max"] = high
+    return {"conditions": [condition], "lines": [f"「{item}」"]}
+
+
+@pytest.mark.parametrize(("threshold", "line"), [(60, "「mood」"), (61, "「通常」")])
+def test_ムードの条件は会話の効果を反映した後の値で判定する(
+    tmp_path: Path, threshold, line
+):
+    # 開始時のムード20に会話のムード+40を反映した60で判定する
+    directory = content_with(
+        tmp_path, {"rules": [_rule("mood", threshold)], "default": ["「通常」"]}
+    )
+    assert talk_line(directory, 30) == line
+
+
+def kiss_line(tmp_path: Path, kiss_success: object) -> str:
+    """会話でムードを60にしてから、差し替えたキスの成功の台詞で口上を選ぶ。"""
+    directory = content_with(tmp_path, {"default": ["「通常」"]})
+    path = directory / "dialogue" / "akari.json"
+    dialogue = json.loads(path.read_text(encoding="utf-8"))
+    dialogue["kiss"]["success"] = kiss_success
+    path.write_text(json.dumps(dialogue, ensure_ascii=False), encoding="utf-8")
+    session = start_session(directory)
+    session.play_turn("会話")
+    response = session.play_turn("キス")
+    assert response.action.success
+    return response.line
+
+
+@pytest.mark.parametrize(
+    ("rule", "line"),
+    [
+        # キスのMの快感 0.05 × 補正倍率 (1+(60−50)/100)=1.1 → 0.055
+        (_rule("pleasure.M", 0.05), "「pleasure.M」"),
+        (_rule("pleasure.M", 0.06), "「通常」"),
+        (_rule("pleasure.B", 0.01), "「通常」"),
+        # 潤滑は快感の合計 0.055 × 0.5 → 0.0275
+        (_rule("lubrication", 0.027), "「lubrication」"),
+        (_rule("lubrication", None, 0.027), "「通常」"),
+    ],
+)
+def test_潤滑と累積快感の条件はキスの効果を反映した後の値で判定する(
+    tmp_path: Path, rule, line
+):
+    assert kiss_line(tmp_path, {"rules": [rule], "default": ["「通常」"]}) == line
+
+
+def stamina_session(directory: Path) -> Session:
+    from city_of_night import game
+
+    g = game.new_game(game.load_definitions(directory))
+    g.accept_request("akari1")
+    return g.start_session()
+
+
+@pytest.mark.parametrize(("offset", "line"), [(-5, "「stamina」"), (-6, "「通常」")])
+def test_ユーザー指定のアクションでも体力の条件は増減を反映した後の値で判定する(
+    tmp_path: Path, offset, line
+):
+    directory = content_with(tmp_path, {"default": ["「通常」"]})
+    before = stamina_session(directory).stamina
+    assert before is not None
+    # 会話は体力 −5。増減後の値を上限とする規則だけが一致する
+    directory = content_with(
+        tmp_path / "rule",
+        {"rules": [_rule("stamina", None, before + offset)], "default": ["「通常」"]},
+    )
+    session = stamina_session(directory)
+    assert session.play_turn("会話").line == line
+    assert session.stamina == before - 5
+
+
+@pytest.mark.parametrize(
+    "rule", [_rule("stamina", None, 1000), _rule("stamina", -1000)]
+)
+def test_体力のない単体セッションでは体力の条件を持つ規則を選ばない(
+    tmp_path: Path, rule
+):
+    directory = content_with(tmp_path, {"rules": [rule], "default": ["「通常」"]})
+    session = start_session(directory)
+    assert session.stamina is None
+    assert session.play_turn("会話").line == "「通常」"
+
+
+@pytest.mark.parametrize(("offset", "line"), [(-1, "「stamina」"), (-2, "「通常」")])
+def test_自動実行の体力の条件は増減を反映した後の値で判定する(
+    tmp_path: Path, offset, line
+):
+    directory = content_with(tmp_path, {"default": ["「通常」"]})
+    session = stamina_session(directory)
+    before = session.stamina
+    assert before is not None
+    path = directory / "dialogue" / "akari.json"
+    dialogue = json.loads(path.read_text(encoding="utf-8"))
+    # 香水の自動実行は体力 −1
+    dialogue["perfume"] = {
+        "success": {
+            "rules": [_rule("stamina", None, before + offset)],
+            "default": ["「通常」"],
+        }
+    }
+    path.write_text(json.dumps(dialogue, ensure_ascii=False), encoding="utf-8")
+    session = stamina_session(directory)
+    session.play_turn("香水装着")
+    assert session.stamina == before
+    assert session.play_turn("会話").automatic[0].line == line

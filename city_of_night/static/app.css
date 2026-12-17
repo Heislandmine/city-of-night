@@ -938,3 +938,40 @@ nav {
 #publish-form {
   margin-bottom: 1rem;
 }
+
+.session-values {
+  grid-column: 1 / -1;
+}
+
+.session-values summary {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.session-values summary::-webkit-details-marker {
+  display: none;
+}
+
+.session-values summary::before {
+  content: "▸";
+  width: 1.5em;
+  color: var(--accent);
+}
+
+.session-values[open] > summary::before {
+  content: "▾";
+}
+
+.session-values summary:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.session-values-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem 1rem;
+  align-items: end;
+}

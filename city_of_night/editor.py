@@ -41,6 +41,7 @@ from .command_editor import (
 )
 from .dialogue import (
     ITEMS,
+    SESSION_ITEMS,
     Condition,
     DialogueFormatError,
     LineTable,
@@ -67,20 +68,37 @@ OUTCOMES = {"success": "成功", "failure": "失敗"}
 DEFAULT_RULE = "default"
 
 
+# セッション中の値の判定項目 → 表示名。開始時の値と違い、時点を付けない
+_SESSION_NAMES = {"mood": "ムード", "stamina": "体力", "lubrication": "潤滑"}
+
+
+def _session_name(item: str) -> str | None:
+    """セッション中の値の判定項目なら表示名を、そうでなければ None を返す。"""
+    if item.startswith("pleasure."):
+        return f"累積{item.removeprefix('pleasure.')}快感"
+    return _SESSION_NAMES.get(item)
+
+
 def _item_name(item: str) -> str:
     if item == "affection":
         return "開始時の好感度"
+    session = _session_name(item)
+    if session is not None:
+        return session
     return f"{item.removeprefix('ability.')}アビリティ Lv."
+
+
+def _value_label(item: str) -> str:
+    if item == "affection":
+        return "好感度"
+    return _session_name(item) or f"{item.removeprefix('ability.')}アビリティ"
 
 
 # 数値で絞り込む判定項目。URLのクエリでの名前 → 判定項目
 VALUE_FILTERS = {item.replace(".", "_"): item for item in ITEMS}
-VALUE_LABELS = {
-    param: "好感度"
-    if item == "affection"
-    else f"{item.removeprefix('ability.')}アビリティ"
-    for param, item in VALUE_FILTERS.items()
-}
+VALUE_LABELS = {param: _value_label(item) for param, item in VALUE_FILTERS.items()}
+# 台詞一覧で「セッション中の値」の欄にまとめる入力欄の名前
+SESSION_VALUE_FILTERS = tuple(item.replace(".", "_") for item in SESSION_ITEMS)
 SELECT_FILTERS = ("character", "command", "outcome")
 
 
