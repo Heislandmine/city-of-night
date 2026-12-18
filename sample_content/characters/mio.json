@@ -13,5 +13,6 @@
     "A": 0,
     "M": 5
   },
-  "max_stamina": 90
+  "max_stamina": 90,
+  "initial_traits": ["trait_2"]
 }
