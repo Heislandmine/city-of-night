@@ -5,13 +5,14 @@ import math
 import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from types import MappingProxyType
 from typing import Any
+from uuid import uuid4
 
 from . import write_json
 from .character_editor import (
@@ -667,6 +668,28 @@ class CommandDraft:
     deleted: bool = False
 
 
+@dataclass(frozen=True)
+class TraitText:
+    name: str = ""
+    description: str = ""
+    disabled: bool = False
+
+
+@dataclass(frozen=True)
+class TraitDraft:
+    text: TraitText
+    version: int
+    original: TraitText | None
+    deleted: bool = False
+
+
+def trait_route_key(trait_id: str) -> str:
+    """読み込み済みの任意のIDを、新規作成と衝突しないURLの1区間にする。"""
+    if trait_id != "new" and ID_PATTERN.fullmatch(trait_id):
+        return trait_id
+    return "~" + sha256(trait_id.encode("utf-8")).hexdigest()
+
+
 def next_id(prefix: str, ids: Iterable[str]) -> str:
     """新規作成画面のID欄にあらかじめ入れる、種類ごとの次の連番。
 
@@ -709,6 +732,7 @@ class DraftStore:
         self._characters = self.root / "characters"
         self._requests = self.root / "requests"
         self._commands = self.root / "commands"
+        self._traits = self.root / "traits"
         # 版の照合から置き換えまでを、同時に届いた保存と混ぜない
         self._lock = Lock()
 
@@ -1120,7 +1144,7 @@ class DraftStore:
     def _discard(
         self,
         path: Path,
-        current: RequestDraft | CharacterDraft | CommandDraft | None,
+        current: RequestDraft | CharacterDraft | CommandDraft | TraitDraft | None,
         version: int,
     ) -> None:
         """開いた時点の版 version が最新なら下書きのファイルを消す。古ければ StaleDraft。
@@ -1145,6 +1169,74 @@ class DraftStore:
                 self._requests / f"{request_id}.json",
                 self.get_request(request_id),
                 version,
+            )
+
+    def discard_trait(self, trait_id: str, version: int) -> None:
+        with self._lock:
+            self._discard(self._trait_path(trait_id), self.get_trait(trait_id), version)
+
+    def _trait_path(self, trait_id: str) -> Path:
+        return self._traits / f"id-{trait_route_key(trait_id)}.json"
+
+    def get_trait(self, trait_id: str) -> TraitDraft | None:
+        record = self._read_trait(self._trait_path(trait_id))
+        return record[1] if record is not None else None
+
+    @staticmethod
+    def _read_trait(path: Path) -> tuple[str, TraitDraft] | None:
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        original = row["original"]
+        return row["id"], TraitDraft(
+            TraitText(**row["text"]),
+            row["version"],
+            None if original is None else TraitText(**original),
+            row["deleted"],
+        )
+
+    def trait_drafts(self) -> dict[str, TraitDraft]:
+        return dict(
+            record
+            for path in sorted(self._traits.glob("id-*.json"))
+            if (record := self._read_trait(path)) is not None
+        )
+
+    def save_trait(
+        self,
+        trait_id: str,
+        text: TraitText,
+        version: int,
+        original: TraitText | None,
+        *,
+        taken: set[str] | None = None,
+        deleted: bool = False,
+    ) -> None:
+        with self._lock:
+            current = self.get_trait(trait_id)
+            if taken is not None:
+                problem = id_problem(
+                    trait_id, taken | ({trait_id} if current else set())
+                )
+                if problem is not None:
+                    raise BadId(problem)
+            if version != (current.version if current else 0) or (
+                current is None and original is None and taken is None
+            ):
+                raise StaleDraft(None)
+            original = current.original if current else original
+            self._traits.mkdir(parents=True, exist_ok=True)
+            write_json(
+                self._trait_path(trait_id),
+                {
+                    "id": trait_id,
+                    "text": asdict(text),
+                    # IDを破棄して再利用しても、古い編集画面と版が一致しないようにする。
+                    "version": version + 1 if current else uuid4().int,
+                    "original": None if original is None else asdict(original),
+                    "deleted": deleted,
+                },
             )
 
     def discard_command(self, command_id: str, version: int) -> None:

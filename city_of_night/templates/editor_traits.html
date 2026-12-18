@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>素質の一覧</h1>
+<form class="table-editor" action="{{ root }}/editor/traits" method="get">
+<p><label for="trait-search">素質名</label><input id="trait-search" type="search" name="q" value="{{ query }}"></p>
+<button type="submit">絞り込む</button>
+</form>
+<p><a class="dialogue-item" href="{{ root }}/editor/traits/new">新しい素質</a></p>
+<ul class="dialogue-list">
+{% for id, route_key, name, registered, drafted, disabled, deleted in traits %}
+<li><a class="dialogue-item" href="{{ root }}/editor/traits/{{ route_key }}"><span>{{ name }}（{{ id }}）</span>{% if not registered %}<span class="draft-mark">未登録</span>{% endif %}{% if disabled %}<span class="draft-mark">無効</span>{% endif %}{% if deleted %}<span class="draft-mark">削除予定</span>{% elif drafted %}<span class="draft-mark">下書きあり</span>{% endif %}</a></li>
+{% else %}<li>該当する素質がありません</li>{% endfor %}
+</ul>
+<nav class="editor-nav"><a href="{{ root }}/">ゲームに戻る</a></nav>
+</main>
+{% endblock %}

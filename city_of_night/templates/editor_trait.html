@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block main %}
+<main id="screen" class="editor">
+<h1>素質の編集</h1>
+{% if not new %}<p class="line-label">ID：{{ trait_id }}{% if not registered %}（未登録）{% endif %}</p>{% endif %}
+<form id="trait-editor" class="table-editor" method="post" action="{{ root }}/editor/traits/{{ 'new' if new else route_key }}">
+{% if saved %}<p class="message" role="status">下書きを保存しました</p>{% endif %}
+{% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
+{% if deleted %}<p class="message" role="status">この素質は削除予定です。取り消すには下書きを破棄してください。</p>{% endif %}
+<input type="hidden" name="version" value="{{ version }}">
+<fieldset class="rule"{% if deleted %} disabled{% endif %}>
+<legend>素質の内容</legend>
+{% if new %}<p><label for="trait-id">ID（英小文字で始め、英小文字・数字・_。下書き保存後は変更できません）</label>
+<input id="trait-id" name="id" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" value="{{ trait_id }}"></p>{% endif %}
+<p><label for="trait-name">名前</label><input id="trait-name" name="name" type="text" value="{{ text.name }}"></p>
+{% if problem %}<p class="problems" id="trait-name-problem">未完成：{{ problem }}</p>{% endif %}
+<p><label for="trait-description">説明</label><textarea id="trait-description" name="description" rows="4">{{ '\n' if text.description.startswith('\n') else '' }}{{ text.description }}</textarea></p>
+<p><label class="apply-choice"><input name="disabled" type="checkbox" value="1"{% if text.disabled %} checked{% endif %}><span>無効にする</span></label></p>
+</fieldset>
+<div class="save-bar">
+{% if not deleted %}<button type="submit" name="op" value="save">下書き保存</button>{% endif %}
+{% if drafted %}<button type="submit" name="op" value="discard" data-confirm="この素質の下書きを破棄しますか？">下書きを破棄</button>{% endif %}
+{% if registered and not deleted %}<button type="submit" name="op" value="delete" data-confirm="この素質を削除しますか？編集中の下書きは失われます。ゲームに反映するまでコンテンツは変わりません">削除する</button>{% endif %}
+</div>
+</form>
+<nav class="editor-nav">
+<a href="{{ root }}/editor/traits">素質の一覧へ</a>
+<a href="{{ root }}/">ゲームに戻る</a>
+</nav>
+</main>
+{% endblock %}
