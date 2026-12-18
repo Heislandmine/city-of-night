@@ -58,6 +58,7 @@ from .editor import (
     StaleDraft,
     TableKey,
     TableText,
+    TraitText,
     apply_drafts,
     apply_op,
     filter_choices,
@@ -73,6 +74,7 @@ from .editor import (
     table_problems,
     table_summary,
     table_text,
+    trait_route_key,
 )
 from .formatting import LogTurn, number, play_logged, result_rows, signed
 from .game import (
@@ -1122,6 +1124,194 @@ def create_app(
                 status=503,
             )
         url = f"{root_path}/editor/requests/{request_id}?saved=1"
+        return RedirectResponse(url, status_code=303)
+
+    @app.get("/editor/traits", response_class=HTMLResponse)
+    def trait_list(request: Request) -> HTMLResponse:
+        query = request.query_params.get("q", "")
+        found = drafts.trait_drafts()
+        rows = []
+        for key in dict.fromkeys((*definitions.traits, *found)):
+            registered = definitions.traits.get(key)
+            draft = found.get(key)
+            text = draft.text if draft is not None else current_trait(key)
+            assert text is not None
+            if query in text.name:
+                rows.append(
+                    (
+                        key,
+                        trait_route_key(key),
+                        text.name or key,
+                        registered is not None,
+                        draft is not None,
+                        text.disabled,
+                        draft is not None and draft.deleted,
+                    )
+                )
+        return templates.TemplateResponse(
+            request, "editor_traits.html", {"traits": rows, "query": query}
+        )
+
+    def current_trait(trait_id: str) -> TraitText | None:
+        trait = definitions.traits.get(trait_id)
+        return (
+            None
+            if trait is None
+            else TraitText(trait.name, trait.description, trait.disabled)
+        )
+
+    def trait_id_from_path(key: str) -> str:
+        if key.startswith("~"):
+            for trait_id in (*definitions.traits, *drafts.trait_drafts()):
+                if trait_route_key(trait_id) == key:
+                    return trait_id
+            raise HTTPException(404, "素質がありません")
+        return key
+
+    def trait_name_problem(trait_id: str | None, text: TraitText) -> str | None:
+        name = text.name.strip()
+        if not name:
+            return "名前を入力してください"
+        names = {key: trait.name for key, trait in definitions.traits.items()}
+        names.update(
+            {
+                key: draft.text.name
+                for key, draft in drafts.trait_drafts().items()
+                if not draft.deleted
+            }
+        )
+        if any(
+            key != trait_id and other.strip() == name for key, other in names.items()
+        ):
+            return f"名前 {name} がほかの素質と重なっています"
+        return None
+
+    def trait_page(
+        request: Request,
+        trait_id: str,
+        text: TraitText,
+        version: int,
+        *,
+        new: bool = False,
+        message: str | None = None,
+        status: int = 200,
+    ) -> HTMLResponse:
+        draft = None if new else drafts.get_trait(trait_id)
+        return templates.TemplateResponse(
+            request,
+            "editor_trait.html",
+            {
+                "trait_id": trait_id,
+                "route_key": trait_route_key(trait_id),
+                "new": new,
+                "text": text,
+                "version": version,
+                "drafted": draft is not None,
+                "deleted": draft is not None and draft.deleted,
+                "registered": not new and trait_id in definitions.traits,
+                "saved": message is None
+                and not new
+                and version > 0
+                and request.query_params.get("saved") == "1",
+                "message": message,
+                "problem": trait_name_problem(None if new else trait_id, text),
+            },
+            status_code=status,
+        )
+
+    @app.get("/editor/traits/{trait_id}", response_class=HTMLResponse)
+    def edit_trait(request: Request, trait_id: str) -> HTMLResponse:
+        if trait_id == "new":
+            new_id = next_id("trait", {*definitions.traits, *drafts.trait_drafts()})
+            return trait_page(request, new_id, TraitText(), 0, new=True)
+        trait_id = trait_id_from_path(trait_id)
+        draft = drafts.get_trait(trait_id)
+        if draft is not None:
+            return trait_page(request, trait_id, draft.text, draft.version)
+        current = current_trait(trait_id)
+        if current is None:
+            raise HTTPException(404, "素質がありません")
+        return trait_page(request, trait_id, current, 0)
+
+    @app.post("/editor/traits/{trait_id}", response_model=None)
+    async def post_trait(request: Request, trait_id: str) -> Response:
+        if not _same_site(request):
+            raise HTTPException(403, "外部のサイトからは保存できません")
+        new = trait_id == "new"
+        if not new:
+            trait_id = trait_id_from_path(trait_id)
+        current = None if new else current_trait(trait_id)
+        draft = None if new else drafts.get_trait(trait_id)
+        if not new and current is None and draft is None:
+            raise HTTPException(404, "素質がありません")
+        form = await read_form(request)
+        text = TraitText(
+            form.get("name", ""),
+            form.get("description", "").replace("\r\n", "\n").replace("\r", "\n"),
+            "disabled" in form,
+        )
+        version = form_version(form)
+        op = form.get("op", "save")
+        if op not in (("save",) if new else ("save", "discard", "delete")):
+            raise HTTPException(400, "操作を読めません")
+        if op == "delete" and current is None:
+            raise HTTPException(404, "素質が登録されていません")
+        if (
+            op != "discard"
+            and draft is not None
+            and draft.deleted
+            and version == draft.version
+        ):
+            raise HTTPException(409, "削除予定を取り消すには下書きを破棄してください")
+        action = {"discard": "破棄", "delete": "削除", "save": "保存"}[op]
+        if new:
+            trait_id = form.get("id", "").strip()
+        try:
+            if op == "discard":
+                await run_in_threadpool(drafts.discard_trait, trait_id, version)
+                return RedirectResponse(f"{root_path}/editor/traits", status_code=303)
+            await run_in_threadpool(
+                drafts.save_trait,
+                trait_id,
+                current if op == "delete" and current is not None else text,
+                0 if new else version,
+                current,
+                taken=set(definitions.traits) if new else None,
+                deleted=op == "delete",
+            )
+        except BadId as error:
+            return trait_page(
+                request,
+                trait_id,
+                text,
+                version,
+                new=new,
+                message=f"保存できません：{error}",
+                status=409,
+            )
+        except StaleDraft:
+            latest = drafts.get_trait(trait_id)
+            return trait_page(
+                request,
+                trait_id,
+                text,
+                latest.version if latest else 0,
+                message=f"{action}できません：別の端末で先に保存されています。もう一度確認してください",
+                status=409,
+            )
+        except OSError:
+            return trait_page(
+                request,
+                trait_id,
+                text,
+                version,
+                new=new,
+                message=f"{action}できません：下書きを更新できませんでした。もう一度{action}してください",
+                status=503,
+            )
+        url = f"{root_path}/editor/traits"
+        if op == "save":
+            url += f"/{trait_route_key(trait_id)}?saved=1"
         return RedirectResponse(url, status_code=303)
 
     @app.get("/editor/commands", response_class=HTMLResponse)

@@ -255,6 +255,42 @@ def test_下書きを選んでゲームに反映すると反映済みに並び�
 PHONES = [name for name, size in VIEWPORTS.items() if size["touch"]]
 
 
+def test_スマホで素質を新規保存し名前で検索して再編集できる(
+    browser: Browser, fresh_url: str
+):
+    viewport = "スマートフォン標準"
+    context = _new_context(browser, viewport)
+    page = context.new_page()
+    problems = _watch(page)
+    try:
+        page.goto(f"{fresh_url}/title")
+        page.get_by_role("link", name="素質の編集").tap()
+        page.get_by_role("link", name="新しい素質").tap()
+        expect(page.get_by_label("ID")).to_have_value("trait_4")
+        page.get_by_label("名前").fill("探究心")
+        description = "\n知らないことを調べる。\n調べたことは記録する。"
+        page.get_by_label("説明").fill(description)
+        _assert_fits(page, VIEWPORTS[viewport]["width"])
+        page.get_by_role("button", name="下書き保存").tap()
+        expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+        page.get_by_role("link", name="素質の一覧へ").tap()
+        page.get_by_label("素質名").fill("探究")
+        page.get_by_role("button", name="絞り込む").tap()
+        expect(page.get_by_role("link", name="社交的")).to_have_count(0)
+        page.get_by_role("link", name="探究心（trait_4）").tap()
+        expect(page.get_by_label("説明")).to_have_value(description)
+        page.get_by_label("名前").fill("旺盛な探究心")
+        page.get_by_role("button", name="下書き保存").tap()
+        expect(page.get_by_role("status")).to_have_text("下書きを保存しました")
+        page.reload()
+        expect(page.get_by_label("名前")).to_have_value("旺盛な探究心")
+        expect(page.get_by_label("説明")).to_have_value(description)
+        _assert_fits(page, VIEWPORTS[viewport]["width"])
+        assert problems == []
+    finally:
+        context.close()
+
+
 @pytest.mark.parametrize("viewport", PHONES)
 def test_スマホで新しい人物と台詞表を書いてまとめて反映すると反映済みに並ぶ(
     browser: Browser, tmp_path: Path, viewport
