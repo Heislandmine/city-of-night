@@ -12,7 +12,7 @@ from .command_data import CommandFormatError
 from .formatting import by_part as _by_part
 from .formatting import detail_lines, result_lines
 from .formatting import number as _number
-from .game import load_definitions
+from .game import TraitFormatError, load_definitions
 
 SAVE_PATH = Path("save.json")
 
@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> None:
         )
     try:
         load_definitions(content_dir)
-    except CommandFormatError as error:
+    except (CommandFormatError, TraitFormatError) as error:
         parser.error(str(error))
     if args.web:
         import uvicorn

@@ -1,0 +1,5 @@
+[
+  {"id": "trait_1", "name": "社交的", "description": "初対面の相手とも打ち解けやすい"},
+  {"id": "trait_2", "name": "人見知り", "description": "初対面の相手との会話を苦手とする"},
+  {"id": "trait_3", "name": "好奇心旺盛", "description": "未知の物事に興味を示す"}
+]

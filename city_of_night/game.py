@@ -75,6 +75,7 @@ class CharacterDefinition:
     max_stamina: int
     # 無効な人物の依頼は新規受注の候補に出さない。IDと定義は残す
     disabled: bool = False
+    initial_traits: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -99,16 +100,79 @@ class Request:
 
 
 @dataclass(frozen=True)
+class TraitDefinition:
+    id: str
+    name: str
+    description: str = ""
+    disabled: bool = False
+
+
+@dataclass(frozen=True)
 class Definitions:
     characters: MappingProxyType[str, CharacterDefinition]
     requests: MappingProxyType[str, Request]
     dialogues: MappingProxyType[str, Dialogue]
     # コマンドID → 定義。記載順がメニューの並び順
     commands: Mapping[str, CommandDefinition]
+    traits: Mapping[str, TraitDefinition]
+
+
+class TraitFormatError(ValueError):
+    """素質の定義を読み込めない。"""
+
+
+def _load_traits(path: Path) -> Mapping[str, TraitDefinition]:
+    try:
+        rows = json.loads(path.read_text(encoding="utf8"))
+    except FileNotFoundError:
+        raise TraitFormatError(f"素質の定義がありません：{path}") from None
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise TraitFormatError(f"素質の定義を読めません：{path}：{error}") from None
+    if not isinstance(rows, list):
+        raise TraitFormatError(f"{path} は素質の配列で書いてください")
+    traits: dict[str, TraitDefinition] = {}
+    names: set[str] = set()
+    for index, row in enumerate(rows, 1):
+        where = f"{path} の {index} 件目"
+        if not isinstance(row, dict):
+            raise TraitFormatError(f"{where} は素質の定義で書いてください")
+        trait_id = row.get("id")
+        name = row.get("name")
+        description = row.get("description", "")
+        disabled = row.get("disabled", False)
+        if not isinstance(trait_id, str) or not trait_id.strip():
+            raise TraitFormatError(f"{where} の id は空でない文字列にしてください")
+        if not isinstance(name, str) or not name.strip():
+            raise TraitFormatError(f"{where} の name は空でない文字列にしてください")
+        if not isinstance(description, str) or not isinstance(disabled, bool):
+            raise TraitFormatError(
+                f"{where} の description または disabled の型が不正です"
+            )
+        if trait_id in traits:
+            raise TraitFormatError(f"{where} の id {trait_id} が重複しています")
+        trimmed_name = name.strip()
+        if trimmed_name in names:
+            raise TraitFormatError(f"{where} の name {trimmed_name} が重複しています")
+        names.add(trimmed_name)
+        traits[trait_id] = TraitDefinition(trait_id, name, description, disabled)
+    return MappingProxyType(traits)
+
+
+def _initial_traits(
+    character_id: str, value: object, traits: Mapping[str, TraitDefinition]
+) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(key, str) for key in value):
+        raise TraitFormatError(
+            f"人物 {character_id} の初期素質はIDの配列にしてください"
+        )
+    for key in value:
+        if key not in traits:
+            raise TraitFormatError(f"人物 {character_id} の初期素質 {key} がありません")
+    return tuple(dict.fromkeys(value))
 
 
 def load_definitions(directory: Path) -> Definitions:
-    """キャラクター・依頼・台詞・コマンドをすべて directory から読み込む。
+    """キャラクター・依頼・台詞・コマンド・素質を directory から読み込む。
 
     欠けていれば失敗する。
     """
@@ -118,6 +182,7 @@ def load_definitions(directory: Path) -> Definitions:
             f"コマンドの定義がありません：{commands_path}。"
             "コンテンツディレクトリの直下に commands.json を置いてください"
         )
+    traits = _load_traits(directory / "traits.json")
     characters = {
         path.stem: json.loads(path.read_text(encoding="utf8"))
         for path in sorted((directory / "characters").iterdir())
@@ -141,6 +206,7 @@ def load_definitions(directory: Path) -> Definitions:
                     MappingProxyType(row["experience"]),
                     row["max_stamina"],
                     row.get("disabled", False),
+                    _initial_traits(key, row.get("initial_traits", []), traits),
                 )
                 for key, row in characters.items()
             }
@@ -157,6 +223,7 @@ def load_definitions(directory: Path) -> Definitions:
         ),
         MappingProxyType(dialogues),
         parse_commands(json.loads(commands_path.read_text(encoding="utf8"))),
+        traits,
     )
 
 
@@ -430,7 +497,16 @@ def new_game(
     *,
     choose_line: Callable[[Sequence[str]], str] = random.choice,
 ) -> Game:
-    data = definitions
+    return _create_game(definitions, save_dir, choose_line, use_initial_traits=True)
+
+
+def _create_game(
+    definitions: Definitions,
+    save_dir: Path | None,
+    choose_line: Callable[[Sequence[str]], str],
+    *,
+    use_initial_traits: bool,
+) -> Game:
     people = {
         key: Person(
             Character(
@@ -438,13 +514,14 @@ def new_game(
                 d.affection,
                 d.experience,
                 MappingProxyType(dict.fromkeys(d.experience, 0)),
+                traits=d.initial_traits if use_initial_traits else (),
                 character_id=key,
             ),
             d.max_stamina,
         )
-        for key, d in data.characters.items()
+        for key, d in definitions.characters.items()
     }
-    return Game(data, people, {}, save_dir=save_dir, choose_line=choose_line)
+    return Game(definitions, people, {}, save_dir=save_dir, choose_line=choose_line)
 
 
 class SaveIncompatible(Exception):
@@ -497,7 +574,7 @@ def _restore(
     for key in data["people"]:
         if key not in definitions.characters:
             raise SaveIncompatible(f"人物 {key} がいません")
-    game = new_game(definitions, save_dir, choose_line=choose_line)
+    game = _create_game(definitions, save_dir, choose_line, use_initial_traits=False)
     game.day = data["day"]
     game.money = data["money"]
     game.active = data["active"] and game._offer(data["active"])
@@ -508,13 +585,21 @@ def _restore(
             game._offer(key), tuple(row["achieved"]), row["payment"]
         )
     for key, row in data["people"].items():
+        traits = row["traits"]
+        if not isinstance(traits, list) or not all(
+            isinstance(trait, str) for trait in traits
+        ):
+            raise ValueError("素質の所持状態はIDの配列にしてください")
+        for trait in traits:
+            if trait not in definitions.traits:
+                raise SaveIncompatible(f"人物 {key} の素質 {trait} がありません")
         game.people[key] = Person(
             replace(
                 game.people[key].character,
                 affection=row["affection"],
                 experience=MappingProxyType(row["experience"]),
                 ability_levels=MappingProxyType(row["ability_levels"]),
-                traits=tuple(row["traits"]),
+                traits=tuple(dict.fromkeys(traits)),
                 marks=tuple(row["marks"]),
             ),
             row["stamina"],
